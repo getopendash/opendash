@@ -10,7 +10,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -84,7 +84,7 @@ jobs:
       TEST_CLICKHOUSE_ADMIN_URL: http://opendash_owner:opendash@127.0.0.1:8124
       TEST_MYSQL_ADMIN_URL: mysql://root:opendash@127.0.0.1:3307
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -127,7 +127,7 @@ jobs:
       DATABASE_QUEUE_URL: postgres://opendash_queue:opendash@127.0.0.1:5444/opendash
       E2E_ADMIN_URL: postgres://opendash_owner:opendash@127.0.0.1:5444/postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
