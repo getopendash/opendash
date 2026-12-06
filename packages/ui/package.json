@@ -15,12 +15,12 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@heroui/react": "3.2.7",
-    "@heroui/styles": "3.2.7",
+    "@heroui/react": "3.2.8",
+    "@heroui/styles": "3.2.8",
     "@tanstack/react-table": "9.3.1",
     "@opendash/charts": "workspace:*",
     "@opendash/tokens": "workspace:*",
-    "lucide-react": "1.72.0"
+    "lucide-react": "1.87.0"
   },
   "peerDependencies": {
     "react": "^19.2.0",
@@ -28,11 +28,11 @@
   },
   "devDependencies": {
     "@types/culori": "4.0.1",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "culori": "4.0.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tsx": "4.23.15",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
