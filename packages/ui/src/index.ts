@@ -1,5 +1,6 @@
 export { BrandTile, type BrandTileSize } from "./components/brand-tile";
 export { ChangeBar } from "./components/change-bar";
+export { ChannelPicker, type PickerChannel } from "./components/channel-picker";
 export { Chart, type ChartData } from "./components/chart";
 export { ConditionTile, TriggerCard } from "./components/choice-card";
 export { CodeBlock } from "./components/code-block";

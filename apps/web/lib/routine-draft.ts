@@ -17,7 +17,14 @@ export {
 /** The composer's Slack: none connected, its channels, or why they couldn't be listed. */
 export type ComposerSlack =
   | { kind: "off" }
-  | { kind: "ready"; teamId: string; teamName: string; channels: SlackChannel[] }
+  | {
+      kind: "ready";
+      teamId: string;
+      teamName: string;
+      channels: SlackChannel[];
+      /** The workspace has channels past those listed: those OpenDash isn't in may not all be here. */
+      more?: boolean;
+    }
   | { kind: "problem"; message: string };
 
 /**

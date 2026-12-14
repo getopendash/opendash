@@ -20,8 +20,10 @@ import { isUuid, withTenant } from "@opendash/db";
 import { revalidatePath } from "next/cache";
 import { requireTenant } from "@/lib/auth";
 import { canManageTeam } from "@/lib/roles";
+import type { ComposerSlack } from "@/lib/routine-draft";
 import { slackDeps } from "@/lib/slack";
 import { queue } from "@/lib/sources";
+import { composerSlack } from "./composer-data";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; message: string };
 
@@ -61,6 +63,16 @@ export async function saveRoutineAction(id: string | null, input: RoutineInput):
     if (id !== null) await withTenant(ctx, (tx) => updateRoutine(tx, a, id, checked));
     return { id: saved };
   });
+}
+
+/**
+ * The composer's Slack channels read again (Refresh in its channel picker): a channel OpenDash was just invited to
+ * shows up without leaving the routine being written. Owners and admins only, like the list the page opens with.
+ */
+export async function slackChannelsAction(): Promise<ComposerSlack> {
+  const viewer = await requireTenant();
+  if (!canManageTeam(viewer.role)) return { kind: "off" };
+  return composerSlack(viewer.ctx.orgId);
 }
 
 export async function setRoutineStatusAction(id: string, status: "active" | "paused"): Promise<Result> {

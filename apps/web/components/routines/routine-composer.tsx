@@ -19,7 +19,7 @@ import { Activity, ArrowRight, CalendarClock, Check, FileText, Info, Users } fro
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { saveRoutineAction } from "@/app/(app)/routines/actions";
+import { saveRoutineAction, slackChannelsAction } from "@/app/(app)/routines/actions";
 import { TopBar } from "@/components/shell/top-bar";
 import {
   type ComposerSlack,
@@ -57,7 +57,7 @@ export function RoutineComposer({
   watching,
   workspace,
   fromPreset,
-  slack,
+  slack: slackAtOpen,
 }: {
   /** The routine being changed; null for a new one. */
   id: string | null;
@@ -78,6 +78,15 @@ export function RoutineComposer({
 }) {
   const router = useRouter();
   const [raw, setDraft] = useState(initial);
+  // Slack's channels as the page opened, read again when the picker's Refresh asks (a channel just invited to).
+  const [slack, setSlack] = useState(slackAtOpen);
+  const refreshSlack = async () => {
+    try {
+      setSlack(await slackChannelsAction());
+    } catch {
+      toast.danger("Slack's channels couldn't be read just now. Try again.");
+    }
+  };
   // One source to ask: it's the question's, however the draft got here.
   const draft = withOnlySource(raw, choices.sources);
   const [saving, setSaving] = useState(false);
@@ -358,6 +367,7 @@ export function RoutineComposer({
                     canManage={canManage}
                     workspace={workspace}
                     slack={slack}
+                    onRefreshSlack={refreshSlack}
                   />
                 </section>
               ) : null}
