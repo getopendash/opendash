@@ -16,6 +16,7 @@ import {
 } from "@heroui/react";
 import {
   ChangeBar,
+  ChannelPicker,
   Chart,
   type ChartData,
   CodeEditor,
@@ -35,6 +36,7 @@ import {
   Pair,
   type PairState,
   PathLabel,
+  type PickerChannel,
   type PickerGroup,
   type PickerValue,
   ProviderMark,
@@ -457,6 +459,10 @@ function Panel({ theme }: { theme: "light" | "dark" }) {
         <RoutinesSample />
       </Section>
 
+      <Section title="Channel picker: search, OpenDash's channels first, refresh (OpenDash)">
+        <ChannelPickerSample />
+      </Section>
+
       <Section title="Model picker: by provider, with thinking (OpenDash)">
         <ModelPickerSample />
       </Section>
@@ -795,6 +801,57 @@ const PICKER_GROUPS: PickerGroup[] = [
     models: [claude("claude-sonnet-5-5", "Claude Sonnet 5.5", "Balanced: strong and quick")],
   },
 ];
+
+const SHOP_CHANNELS: PickerChannel[] = [
+  { id: "C01", name: "growth", private: false, member: true },
+  { id: "C02", name: "revenue-weekly", private: false, member: true },
+  { id: "C03", name: "finance-leads", private: true, member: true },
+  ...[
+    "checkout",
+    "customer-success",
+    "fulfilment",
+    "marketing",
+    "product",
+    "random",
+    "returns",
+    "support-escalations",
+  ].map((name, i) => ({ id: `C1${i}`, name, private: false, member: false })),
+  ...Array.from({ length: 60 }, (_, i) => ({
+    id: `C2${i}`,
+    name: `store-${String(i + 1).padStart(3, "0")}`,
+    private: false,
+    member: false,
+  })),
+];
+
+/** The channel picker: with channels OpenDash is in, in none yet, and none to add; refresh reads Slack again. */
+function ChannelPickerSample() {
+  const [picked, setPicked] = useState<string[]>([]);
+  const wait = () => new Promise<void>((done) => setTimeout(done, 800));
+  return (
+    <Row>
+      <ChannelPicker
+        channels={SHOP_CHANNELS.filter((c) => !picked.includes(c.id))}
+        workspace="Acme Corp"
+        onPick={(c) => setPicked([...picked, c.id])}
+        onRefresh={wait}
+        more
+      />
+      <span className="text-small text-muted">{picked.length ? `Picked ${picked.length}` : "Many channels"}</span>
+      <ChannelPicker
+        channels={SHOP_CHANNELS.filter((c) => !c.member).slice(0, 6)}
+        workspace="Acme Corp"
+        onPick={() => {}}
+        onRefresh={wait}
+      />
+      <span className="text-small text-muted">OpenDash in none</span>
+      <ChannelPicker channels={[]} workspace="Acme Corp" onPick={() => {}} />
+      <span className="text-small text-muted">Nothing to add</span>
+      <ChannelPicker channels={SHOP_CHANNELS} workspace="Acme Corp" onPick={() => {}} isDisabled />
+      <span className="text-small text-muted">Disabled</span>
+    </Row>
+  );
+}
 
 /** The picker: models under each provider, a search, thinking below; a provider's mark beside it. */
 function ModelPickerSample() {
