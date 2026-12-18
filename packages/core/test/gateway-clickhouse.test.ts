@@ -4,7 +4,14 @@
 // grounded, unknown tables refused, suggestions, and a query_run for everything. Skipped when ClickHouse isn't up.
 import { clickhouseAvailable } from "@opendash/evals/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { checkDefinitions, installDefinitions, lookupLiveValues, type QueryRequest, runQuery } from "../src";
+import {
+  checkDefinitions,
+  dashboards,
+  installDefinitions,
+  lookupLiveValues,
+  type QueryRequest,
+  runQuery,
+} from "../src";
 import { type LearnedSource, learnedSource } from "./helpers/learned-source";
 
 const available = await clickhouseAvailable();
@@ -109,6 +116,47 @@ measures:
     const [conn] = await s.t.owner<{ dialect: string; sample: boolean }[]>`
       select dialect, (config->>'sample')::boolean as sample from app.connection where id = ${s.connectionId}`;
     expect(conn).toEqual({ dialect: "clickhouse", sample: true });
+  });
+
+  it("runs a dashboard query whose output is named like a column it aggregates again", async () => {
+    // ClickHouse aliases are global: unqualified, `sum(seats)` would read the `avg(seats) as seats` output (an
+    // aggregate inside an aggregate) and the filter would compare that output too.
+    const loaded = dashboards.withOwn(
+      {
+        connectionId: s.connectionId,
+        sourceName: "demo",
+        dialect: "clickhouse",
+        catalog: {},
+        datasets: new Map(),
+        metrics: new Map(),
+      },
+      {
+        datasets: {
+          t_seats: {
+            connection: s.connectionId,
+            title: "Seats",
+            sql: q("select country, toFloat64(id % 5) as seats from {p}public.accounts"),
+            columns: [
+              { name: "country", type: "string" },
+              { name: "seats", type: "number" },
+            ],
+          },
+        },
+      } as unknown as Parameters<typeof dashboards.withOwn>[1],
+    );
+    const compiled = dashboards.compileQuery(
+      {
+        from: "t_seats",
+        by: ["country"],
+        measures: { seats: ["avg", "seats"], seats_sum: ["sum", "seats"] },
+        where: [["seats", ">", 0]],
+      },
+      { datasets: { t_seats: { columns: ["country", "seats"] } } },
+      loaded,
+    );
+    const r = await ask(compiled.sql, { params: compiled.params });
+    expect(r.status).toBe("succeeded");
+    expect(r.rows.length).toBeGreaterThan(0);
   });
 
   it("runs a query with named parameters and records them", async () => {
