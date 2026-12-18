@@ -64,6 +64,10 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
   const dialect: DialectId = loaded.dialect;
   const b = dialectFor(dialect).sql;
   const id = (name: string) => b.ident(name);
+  // A dataset column, read where an output may share its name. ClickHouse aliases are global: in
+  // `avg(x) as x, sum(x) as x_sum` the second `x` would be the first output (an aggregate inside an aggregate), and in
+  // WHERE an output named like a column would replace it. Qualified, it's always the column.
+  const ref = (name: string) => (dialect === "clickhouse" ? `${id("__d")}.${id(name)}` : id(name));
 
   const column = (name: unknown, what: string): string => {
     if (typeof name !== "string" || !granted.has(name)) {
@@ -133,7 +137,7 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
     const col = column(name, "The filter column");
     if (typeof op !== "string" || !OPS.includes(op as Op))
       throw new QueryRefused(`There's no operator "${String(op)}".`);
-    const expr = id(col);
+    const expr = ref(col);
     if (op === "is null" || op === "is not null") {
       where.push(`${expr} ${op}`);
     } else if (op === "in" || op === "not in") {
@@ -178,7 +182,7 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
     const scope = Array.isArray(request.searchIn) ? request.searchIn : [...granted];
     const searchable = scope.filter((c) => granted.has(c) && described.columns[c]?.search);
     if (!grant.search || !searchable.length) throw new QueryRefused(`This dashboard can't search ${from}.`);
-    if (text.trim()) where.push(`(${searchable.map((c) => contains(id(c), text.trim())).join(" or ")})`);
+    if (text.trim()) where.push(`(${searchable.map((c) => contains(ref(c), text.trim())).join(" or ")})`);
   }
   // A metric's segments narrow the query's rows (the check keeps them from changing another measure's): its own
   // segments on top of the dataset's defaults, never a table of snapshots added up across them.
@@ -217,7 +221,7 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
       if (typeof raw !== "string") throw new QueryRefused("`by` takes column names.");
       const [name, grain] = raw.split(":") as [string, string | undefined];
       const col = column(name, "The group-by column");
-      if (grain === undefined) return { alias: col, expr: id(col), kind: described.columns[col]?.kind ?? "text" };
+      if (grain === undefined) return { alias: col, expr: ref(col), kind: described.columns[col]?.kind ?? "text" };
       const colSpec = columnSpecs.get(col);
       if (!GRAINS.includes(grain as Grain) || colSpec?.type !== "time") {
         throw new QueryRefused(`"${raw}" isn't a date grouping: a date column and day, week, month, quarter or year.`);
@@ -225,7 +229,7 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
       if (colSpec.grain && GRAIN_ORDER[grain as Grain] < GRAIN_ORDER[colSpec.grain]) {
         throw new QueryRefused(`${col} is by ${colSpec.grain} at the finest; group it by ${colSpec.grain} or longer.`);
       }
-      return { alias: `${col}_${grain}`, expr: b.truncTime(id(col), grain as Grain), kind: "date" as ColumnKind };
+      return { alias: `${col}_${grain}`, expr: b.truncTime(ref(col), grain as Grain), kind: "date" as ColumnKind };
     });
     const measures = Object.entries(request.measures).map(([alias, def]) => {
       if (!PLAIN_NAME.test(alias) || alias === TOTAL) throw new QueryRefused(`A measure can't be called "${alias}".`);
@@ -247,7 +251,7 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
       }
       if (agg === "count") return { alias, expr: "count(*)", kind: "number" as ColumnKind };
       const name = column(target, `The ${agg} column`);
-      const col = id(name);
+      const col = ref(name);
       // The earliest or latest of a date is a date, of a text is a text; everything else is a number.
       const kind: ColumnKind = agg === "min" || agg === "max" ? (described.columns[name]?.kind ?? "number") : "number";
       return { alias, expr: agg === "count_distinct" ? `count(distinct ${col})` : `${agg}(${col})`, kind };
