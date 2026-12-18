@@ -294,6 +294,69 @@ describe.skipIf(!available)("clickhouse", () => {
       expect(analyseQueryTree(roots).untrusted).toBe("output names and outputs");
     });
 
+    it("traces a lambda's argument through the lambda, as 26.6 and 26.8 print it", () => {
+      // arraySum(arrayMap(x -> tupleElement(x, 2), arr)) over a CTE: 26.8 points x at the lambda's ARGUMENTS id,
+      // 26.6 at the LAMBDA's own.
+      const tree = (source: "13" | "14") =>
+        parseTree(
+          [
+            "QUERY id: 0",
+            "  PROJECTION COLUMNS",
+            "    s UInt64",
+            "  PROJECTION",
+            "    LIST id: 1, nodes: 1",
+            "      FUNCTION id: 2, function_name: arraySum, function_type: ordinary, result_type: UInt64",
+            "        ARGUMENTS",
+            "          LIST id: 3, nodes: 1",
+            "            FUNCTION id: 11, function_name: arrayMap, function_type: ordinary, result_type: Array(UInt32)",
+            "              ARGUMENTS",
+            "                LIST id: 12, nodes: 2",
+            "                  LAMBDA id: 13",
+            "                    ARGUMENTS id: 14",
+            "                      ARGUMENT id: 0, name: x, type: Tuple(Date, UInt32)",
+            "                    EXPRESSION",
+            "                      FUNCTION id: 15, function_name: tupleElement, function_type: ordinary, result_type: UInt32",
+            "                        ARGUMENTS",
+            "                          LIST id: 16, nodes: 2",
+            `                            COLUMN id: 17, column_name: x, result_type: Tuple(Date, UInt32), source_id: ${source}`,
+            "                            CONSTANT id: 18, constant_value: UInt64_2, constant_value_type: UInt8",
+            "                  COLUMN id: 19, column_name: arr, result_type: Array(Tuple(Date, UInt32)), source_id: 20",
+            "  JOIN TREE",
+            "    TABLE id: 20, alias: __table1, table_name: db.t",
+          ].join("\n"),
+          2,
+        );
+      for (const source of ["13", "14"] as const) {
+        const a = analyseQueryTree(tree(source));
+        expect(a.untrusted).toBeNull();
+        expect([...a.returned]).toEqual(["db.t.arr"]);
+      }
+      // An unknown source is still refused.
+      const unknown = parseTree(
+        [
+          "QUERY id: 0",
+          "  PROJECTION COLUMNS",
+          "    x String",
+          "  PROJECTION",
+          "    LIST id: 1, nodes: 1",
+          "      COLUMN id: 2, column_name: x, result_type: String, source_id: 99",
+          "  JOIN TREE",
+          "    TABLE id: 3, alias: __table1, table_name: db.t",
+        ].join("\n"),
+        2,
+      );
+      expect(analyseQueryTree(unknown).untrusted).toBe("the source of x isn't known");
+    });
+
+    it("runs a statement whose output is computed in a lambda", async () => {
+      const r = await check(
+        "with packed as (select groupArray(country) as arr from {p}public.accounts) " +
+          "select arrayMap(x -> lower(x), arr) as lowered, 1 as is_latest from packed",
+      );
+      if (!r.ok) throw new Error(r.kind === "server" ? r.error.message : r.message);
+      expect(r.info.returned.map((c) => c.column)).toContain("country");
+    });
+
     it("traces JOIN … USING and ARRAY JOIN columns to their tables", async () => {
       const using = await check(
         "select email from {p}public.users u join (select email, 1 as n from {p}public.users) o using (email)",

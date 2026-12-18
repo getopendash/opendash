@@ -151,6 +151,13 @@ export function analyse(roots: TreeNode[]): AnalysedStatement {
     if (n.attrs.id && SOURCES.includes(n.label)) {
       if (!byId.has(n.attrs.id)) byId.set(n.attrs.id, n);
     }
+    // ClickHouse 26.8 gives a lambda's argument list its own id (`LAMBDA` → `ARGUMENTS id: 14`), and the lambda's
+    // arguments name that id as their source where 26.6 named the lambda's. Both mean the lambda; nothing else is a
+    // lambda's `ARGUMENTS`, so any other unknown source still fails closed.
+    if (n.label === "LAMBDA") {
+      const args = n.children.find((c) => c.label === "ARGUMENTS" && c.attrs.id);
+      if (args?.attrs.id && !byId.has(args.attrs.id)) byId.set(args.attrs.id, n);
+    }
   }
   const section = (n: TreeNode, label: string) => n.children.find((c) => c.label === label);
   const tableName = (t: TreeNode) => t.attrs.table_name ?? "";
