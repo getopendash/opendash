@@ -83,6 +83,9 @@ async function start(): Promise<string> {
   const { evalRunId } = await startEvalRun(s.deps, { ...ctx(), trigger: "manual", model: "test-model" });
   const [job] = await queued<EvalRunJob>("eval.run", evalRunId);
   await beginEvalRun(s.deps, job as EvalRunJob);
+  // A case without its own time is asked as of the run's start. The demo's data ends on 2026-10-07, so "last month"
+  // must be asked then, not today: from December on, today's last month has no rows.
+  await s.t.owner`update app.eval_run set started_at = ${NOW} where id = ${evalRunId}`;
   return evalRunId;
 }
 
