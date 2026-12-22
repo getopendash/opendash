@@ -943,6 +943,8 @@ export interface WorkingCopy {
 
 /** A save that failed its check, kept so the next save fixes it rather than writes it all again. */
 export interface AppWork {
+  /** This keeping of it: what goes on from it names it (work kept before had none). */
+  id?: string;
   base: string;
   definition: unknown;
   files: Record<string, string>;
@@ -963,15 +965,28 @@ export const parseBase = (base: string): { baseVersion: number; baseDraftAt: str
 /**
  * Keep work that doesn't build yet (apps as code): on an App the person changes (theirs, or shared to edit), and only while the App is still
  * on the base the work was made from (its row locked, as a save locks it). A save, Restore or Publish since means the
- * work began from something older: it's dropped, never kept over what's there now. False when it wasn't kept.
+ * work began from something older: it's dropped, never kept over what's there now. So is work made without having read
+ * the work kept meanwhile (`over`: the id of what this one goes on from): two saves at once would otherwise each say
+ * theirs was kept, and only the later be there. False when it wasn't kept.
  */
-export async function keepWork(tx: TenantTx, actor: Actor, dashboardId: string, work: AppWork): Promise<boolean> {
+export async function keepWork(
+  tx: TenantTx,
+  actor: Actor,
+  dashboardId: string,
+  work: Omit<AppWork, "id">,
+  over: string | null,
+): Promise<boolean> {
   if (!isUuid(dashboardId)) return false;
   // Held to an App's own sizes, as a build is: each failed save merges into what's kept, and work past them would
   // grow on every save and be read back by every open.
   if (oversize(work.files)) return false;
-  const [d] = await tx.execute<{ current_version: number; draft_base: number | null; draft_at: string | null }>(sql`
-    select d.current_version, r.base_version as draft_base, r.updated_at::text as draft_at
+  const [d] = await tx.execute<{
+    current_version: number;
+    draft_base: number | null;
+    draft_at: string | null;
+    work_id: string | null;
+  }>(sql`
+    select d.current_version, r.base_version as draft_base, r.updated_at::text as draft_at, d.work->>'id' as work_id
     from app.dashboard d
     left join app.dashboard_draft r on r.org_id = d.org_id and r.dashboard_id = d.id
     where d.org_id = ${actor.orgId} and d.id = ${dashboardId} and d.deleted_at is null
@@ -983,9 +998,9 @@ export async function keepWork(tx: TenantTx, actor: Actor, dashboardId: string, 
     baseVersion: draft ? (d.draft_base ?? d.current_version) : d.current_version,
     draftAt: draft ? d.draft_at : null,
   });
-  if (now !== work.base) return false;
+  if (now !== work.base || d.work_id !== over) return false;
   await tx.execute(sql`
-    update app.dashboard set work = ${JSON.stringify(work)}::jsonb
+    update app.dashboard set work = ${JSON.stringify({ ...work, id: uuidv7() })}::jsonb
     where org_id = ${actor.orgId} and id = ${dashboardId}`);
   return true;
 }

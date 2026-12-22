@@ -57,6 +57,8 @@ export default function App() { const r = useQuery("q_accounts"); r.cell(0, "sea
     ["the rows of a loading state", "{[0, 1, 2].map((i) => <p key={i}>…</p>)}"],
     ["positions from one", "{[1, 2, 3, 4].map((i) => <p key={i}>…</p>)}"],
     ["a scale from nothing to all of it", "{[0, 25, 50, 75, 100].map((t) => <i key={t} style={{ left: `${t}%` }} />)}"],
+    ["the parts of one", "{[0, 0.25, 0.5, 0.75, 1].map((t) => <i key={t} style={{ opacity: t }} />)}"],
+    ["the tenths of one", "{[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map((t) => <i key={t} />)}"],
     ["a list's page sizes", "<Sizes pageSizes={[10, 25, 50]} />"],
   ])("takes %s, which say nothing about the business", async (_what, body) => {
     const src = `const Sizes = ({ pageSizes }: { pageSizes: number[] }) => <p>{pageSizes.length}</p>;
@@ -67,6 +69,7 @@ export default function App() { return <main><Sizes pageSizes={[25, 50, 100]} />
   it.each([
     ["evenly spaced figures", "[120, 340, 560]"],
     ["figures from a round number", "[1000, 2000, 3000]"],
+    ["even figures from nothing", "[0, 1000, 2000]"],
     ["figures that don't rise evenly", "[0, 412600, 9800]"],
     ["figures under a list's name", "[412600, 9800, 1250]"],
   ])("still refuses %s", async (_what, figures) => {

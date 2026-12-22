@@ -43,6 +43,10 @@ describe("a row's types", () => {
     ["a sort", "const top = [...q.rows].sort((a, b) => b.mrr - a.mrr); return <p>{top[0]?.name}</p>;"],
     ["a sum", 'const all = q.rows.reduce((n, r) => n + r.mrr, 0); return <p>{format(all, "money")}</p>;'],
     ["a guard", "return <p>{q.rows.map((r) => (r.mrr === null ? 0 : r.mrr ?? 0)).length}</p>;"],
+    [
+      "the period before",
+      'const p = useQuery("q_mrr").previous; return <p>{(p?.rows ?? []).filter((r) => r.mrr > 0).length}</p>;',
+    ],
     ["text with a fallback", 'return <p>{(q.rows[0]?.plan ?? "None").toUpperCase()}</p>;'],
     [
       "a grouping",
@@ -60,6 +64,8 @@ describe("a row's types", () => {
 
   it.each([
     ["a number written with a method null hasn't", "return <p>{q.rows[0]?.mrr.toFixed(1)}</p>;", /never|callable/],
+    ["one written in powers of ten", "return <p>{q.rows[0]?.mrr.toExponential(2)}</p>;", /never|callable/],
+    ["a column the period before hasn't", 'return <p>{useQuery("q_mrr").previous?.rows[0]?.seats}</p>;', /seats/],
     ["text used as a number", "return <p>{q.rows.filter((r) => r.name > 0).length}</p>;", /string/],
     ["text that may be missing", "return <p>{q.rows[0]!.plan.toUpperCase()}</p>;", /null/],
     ["a column the query doesn't return", "return <p>{q.rows[0]?.seats}</p>;", /seats/],
@@ -67,6 +73,17 @@ describe("a row's types", () => {
     const r = await check(body);
     expect(r.ok).toBe(false);
     expect(describeProblems(r)).toMatch(why);
+  });
+
+  it("takes only the dataset's own key as never missing, whatever column a query is keyed by", async () => {
+    const d = proof();
+    const accounts = d.queries.q_accounts as { key?: string };
+    accounts.key = "plan";
+    const files = {
+      "/App.tsx": `import { useQuery } from "@opendash/app";
+export default function App() { return <p>{useQuery("q_accounts").rows[0]?.plan.toUpperCase()}</p>; }`,
+    };
+    expect(describeProblems(await checkParts({ files, definition: d, catalogs }))).toMatch(/null/);
   });
 
   it("names the columns when nothing says what they hold", async () => {

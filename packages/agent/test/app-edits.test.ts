@@ -53,10 +53,28 @@ describe("an App's edits", () => {
     });
   });
 
-  it("takes one sent again after it was made", () => {
-    const made = editText(QUEUE, edit('className="grid gap-2"', 'className="grid gap-4"'));
-    const text = "text" in made ? made.text : "";
-    expect(editText(text, edit('className="grid gap-2"', 'className="grid gap-4"'))).toEqual({ text });
+  it("never makes an addition twice when it's sent again", () => {
+    const page = "<><Header /></>";
+    for (const next of ["<Header /><Summary />", "<Summary /><Header />", "<Top><Header /></Top>"]) {
+      const made = editText(page, edit("<Header />", next));
+      const text = "text" in made ? made.text : "";
+      expect(text).toBe(`<>${next}</>`);
+      expect(editText(text, edit("<Header />", next))).toEqual({ text });
+    }
+  });
+
+  it("says the new text is there already, and never counts that as the change made", () => {
+    const again = edit('className="grid gap-2"', 'className="grid gap-4"');
+    const made = editText(QUEUE, again);
+    expect(editText("text" in made ? made.text : "", again)).toEqual({
+      problem: expect.stringMatching(
+        /the new text already is \(line 4\): if this change was made before, leave it out/,
+      ),
+    });
+    // The same words somewhere else on the page: the heading wasn't changed, and it's said.
+    const page = "<h1>Open orders</h1><p>Closed orders</p>";
+    const done = applyEdits({ "/Queue.tsx": page }, [edit("Pending orders", "Closed orders")]);
+    expect(done).toMatchObject({ files: { "/Queue.tsx": page }, made: 0, problems: [expect.any(String)] });
   });
 
   it("shows the lines most like the ones it couldn't find", () => {

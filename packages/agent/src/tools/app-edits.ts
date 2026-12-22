@@ -78,6 +78,10 @@ const indentOf = (line: string) => /^\s*/.exec(line)?.[0] ?? "";
 export function editText(text: string, edit: Edit): { text: string } | { problem: string } {
   const at = text.indexOf(edit.old);
   if (at >= 0 && text.indexOf(edit.old, at + 1) < 0) {
+    // Sent again after it was made: its old text is still there, as a part of the new ("<Header />" now followed by
+    // "<Summary />"). Made twice, the addition would be there twice.
+    const within = edit.old ? edit.new.indexOf(edit.old) : -1;
+    if (within >= 0 && text.startsWith(edit.new, at - within) && at >= within) return { text };
     return { text: text.slice(0, at) + edit.new + text.slice(at + edit.old.length) };
   }
   if (at >= 0) {
@@ -110,8 +114,14 @@ export function editText(text: string, edit: Edit): { text: string } | { problem
         .join(", ")}): give more of the lines around them.`,
     };
   }
-  // Sent again after a call that made it: it's there already.
-  if (edit.new.trim().length >= 12 && text.includes(edit.new)) return { text };
+  // Perhaps sent again after it was made; perhaps the new text is only somewhere else too. Said, never guessed: taken
+  // as made, a change that wasn't would be lost without a word.
+  const there = edit.new.trim().length >= 8 ? text.indexOf(edit.new) : -1;
+  if (there >= 0) {
+    return {
+      problem: `that old text isn't in it, and the new text already is (line ${text.slice(0, there).split("\n").length}): if this change was made before, leave it out.`,
+    };
+  }
   const near = closest(lines, edit.old);
   return {
     problem: near ? `that old text isn't in it. Closest, ${near}` : "that old text isn't in it, nor anything like it.",

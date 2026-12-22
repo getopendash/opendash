@@ -939,25 +939,27 @@ describe("work that doesn't build yet (apps as code)", () => {
       files: { "/App.tsx": "export default () => null" },
     });
     // Nothing saved yet: kept on "no draft".
-    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "First")))).toBe(true);
+    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "First"), null))).toBe(true);
     const kept = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work;
     expect(kept?.definition).toMatchObject({ title: "First" });
     expect(kept?.definition).not.toHaveProperty("pages");
     expect(kept?.definition).not.toHaveProperty("nav");
     // Not someone else's.
-    expect(await s.tenant((tx) => keepWork(tx, asBob(), id, work("0@none", "Bob's")))).toBe(false);
+    expect(await s.tenant((tx) => keepWork(tx, asBob(), id, work("0@none", "Bob's"), kept?.id ?? null))).toBe(false);
     // A save lands: work begun on "no draft" is stale and isn't kept over it.
     expect(
       await s.tenant((tx) =>
         saveDraft(tx, maya(), id, { definition: { ...definition(s.connectionId), title: "Saved" }, baseVersion: 0 }),
       ),
     ).toMatchObject({ ok: true });
-    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "Stale")))).toBe(false);
+    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "Stale"), kept?.id ?? null))).toBe(false);
     const after = await s.tenant((tx) => workingCopy(tx, maya(), id));
     expect(after?.work).toBeNull();
     expect(after?.definition?.title).toBe("Saved");
     // Work begun on the saved draft is kept.
-    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work(baseOf(after as never), "On the draft")))).toBe(true);
+    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work(baseOf(after as never), "On the draft"), null))).toBe(
+      true,
+    );
     expect((await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work?.definition).toMatchObject({
       title: "On the draft",
     });
@@ -968,12 +970,33 @@ describe("work that doesn't build yet (apps as code)", () => {
       "/App.tsx": "x".repeat(50_000),
       ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`/P${i}.tsx`, "y".repeat(50_000)])),
     };
+    const now = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work?.id ?? null;
     for (const files of [many, long]) {
-      expect(await s.tenant((tx) => keepWork(tx, maya(), id, { ...work(onDraft, "Too big"), files }))).toBe(false);
+      expect(await s.tenant((tx) => keepWork(tx, maya(), id, { ...work(onDraft, "Too big"), files }, now))).toBe(false);
     }
     expect((await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work?.definition).toMatchObject({
       title: "On the draft",
     });
+  });
+
+  it("goes on only from the work it read: of two saves at once, the later is told, never kept over the first", async () => {
+    const { keepWork, workingCopy } = dashboards;
+    const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Two at once" }));
+    const work = (title: string) => ({
+      base: "0@none",
+      definition: { ...definition(s.connectionId), title },
+      files: { "/App.tsx": "export default () => null" },
+    });
+    const keep = (title: string, over: string | null) => s.tenant((tx) => keepWork(tx, maya(), id, work(title), over));
+    const read = async () => (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work;
+    // Both read "nothing kept", then both try to keep theirs, together.
+    expect((await Promise.all([keep("One", null), keep("Two", null)])).sort()).toEqual([false, true]);
+    const first = await read();
+    expect(first?.id).toEqual(expect.any(String));
+    // One that has read it goes on from it, once.
+    expect(await keep("Next", first?.id ?? null)).toBe(true);
+    expect(await keep("Late", first?.id ?? null)).toBe(false);
+    expect((await read())?.definition).toMatchObject({ title: "Next" });
   });
 });
 

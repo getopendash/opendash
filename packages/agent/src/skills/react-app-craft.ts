@@ -80,7 +80,7 @@ An App opens as fast as its slowest query when a screen asks for everything toge
 Every figure from the data is drawn with \`<Value of={q.cell(i, "column")} format="money" />\` (or a Chart or DataGrid): it formats, and a press opens the rows behind it. \`cell\` takes the row's index in \`q.rows\` (\`q.rows.map((row, i) => …)\`), never the row. \`format="percent"\` takes a fraction (0.42 draws 42%); money is drawn in dollars. Never type a number into the code, never compute one with plain arithmetic for display: \`derive()\` keeps it traced. \`format()\` is for text around a value, not for the value itself.
 
 The save refuses what looks like typed data, so don't write it:
-- an array of three or more numbers (positions counted from 0 or 1, a scale in even steps from 0 and a list's page sizes are fine), or three or more objects that each hold a number as data (a layout number such as a width is fine);
+- an array of three or more numbers (positions counted from 0 or 1, even steps from 0 to 1 or to 100, and a list's page sizes are fine), or three or more objects that each hold a number as data (a layout number such as a width is fine);
 - a figure in text or in a \`title\`, \`label\`, \`subtitle\`, \`hint\` or \`placeholder\`: money ("$5"), a percentage ("10%"), a number with separators ("1,000") or a decimal ("2.5"). A plain whole number ("Top 10", a year) is fine.
 
 ## Accessibility

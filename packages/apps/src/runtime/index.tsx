@@ -55,10 +55,13 @@ let root: Root | null = null;
 let loaded = false;
 let waiting: DrawDashboard | null = null;
 let drawn: string | null = null;
+/** How many queries the App drawn declares. */
+let drawnQueries = 0;
 const draw = (d: DrawDashboard) => {
   // The page sends a draw at mount and again when it hears the frame loaded: the same revision once is enough.
   if (d.revision === drawn) return;
   drawn = d.revision;
+  drawnQueries = Object.keys((d.definition as { queries?: object }).queries ?? {}).length;
   root ??= createRoot(document.getElementById("root") as HTMLElement);
   root.render(
     <AssumptionProvider>
@@ -67,7 +70,7 @@ const draw = (d: DrawDashboard) => {
   );
   mark("drawn");
 };
-/** An App that has said nothing of any query by now reads none: it's measured as it is. */
+/** An App with no query to wait for is measured as it is, once it has had this long to draw. */
 const NO_QUERIES_MS = 2_500;
 /**
  * The render check: once the drawn revision's answers have settled (none loading, for a moment) or twelve seconds
@@ -81,7 +84,8 @@ async function runProbe() {
   for (;;) {
     const states = said();
     const loading = Object.values(states).some((s) => s.state === "loading");
-    const heard = Object.keys(states).length > 0 || Date.now() - started > NO_QUERIES_MS;
+    // One that has queries may ask them late (a loading screen first): it's waited for, up to the twelve seconds.
+    const heard = Object.keys(states).length > 0 || (!drawnQueries && Date.now() - started > NO_QUERIES_MS);
     quiet = !loading && heard ? quiet + 1 : 0;
     if (quiet >= 3 || Date.now() - started > 12_000) break;
     await new Promise((r) => setTimeout(r, 300));

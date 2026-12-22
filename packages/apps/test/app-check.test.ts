@@ -59,8 +59,10 @@ describe("an App's check", () => {
       ".a { fill: url(#fade); mask: url('#cut-out') }",
       '.a { filter: url( "#soft" ) }',
       `.a { background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>") }`,
+      '.a::after { content: "url("; } /* url( is how a picture is named */ .b { color: red }',
+      ".a::after { content: 'it\\'s url(https://x.test/i.png)'; }",
     ])
-      expect(stylesProblems(ok)).toEqual([]);
+      expect(stylesProblems(ok), ok).toEqual([]);
     for (const no of [
       ".a { fill: url(#fade); background: url(https://x.test/i.png) }",
       ".a { background: url(https://x.test/#fade) }",
@@ -71,6 +73,12 @@ describe("an App's check", () => {
       '.a { background: url("https://x.test/a\'b") }',
       ".a { background: url(/app-frame/r/x/runtime.js) }",
       ".a { background: url() }",
+      // Text and comments end where the browser ends them, so nothing after one hides in it.
+      '.a::after { content: "x" } .b { background: url(https://x.test/i.png) } .c::after { content: "y" }',
+      '/* "a */ .b { background: url(https://x.test/i.png) } /* " */',
+      '.a::after { content: "x\n} .b { background: url(https://x.test/i.png) } "',
+      '.a::after { content: "x\r} .b { background: url(https://x.test/i.png) } "',
+      '.a::after { content: "x\f} .b { background: url(https://x.test/i.png) } "',
     ])
       expect(stylesProblems(no), no).toHaveLength(1);
   });

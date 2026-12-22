@@ -398,9 +398,11 @@ export const dashboardSave = defineTool({
     // A check that fails keeps the work as written, so the fix is an edit, not every file again.
     const keep = async <T>(result: T) => {
       if (!copy) return result;
-      // On the base it began from, and only while the App is still on it: a save landing meanwhile wins.
+      // On the base it began from, and only while nothing else was saved or kept there: what landed meanwhile wins.
       const work = { base: baseOf(copy), definition, files };
-      const kept = await ctx.deps.withTenant(ctx.run.orgId, (tx) => dashboards.keepWork(tx, actor, copy.id, work));
+      const kept = await fenced(ctx.deps, ctx.run, (tx) =>
+        dashboards.keepWork(tx, actor, copy.id, work, copy.work?.id ?? null),
+      );
       return kept
         ? result
         : failed(

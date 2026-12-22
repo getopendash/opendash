@@ -89,14 +89,17 @@ const PAGE_SIZES = /^(row_?|rows_?)?page_?sizes?(_?options)?$/i;
 
 /**
  * An array of plain numbers that says nothing about the business: positions counted from 0 or 1 ([0, 1, 2] for a
- * loading state's rows), a scale in even steps from 0 ([0, 25, 50, 75, 100]), or a list's page sizes.
+ * loading state's rows), the parts of a whole in even steps ([0, 25, 50, 75, 100], [0, 0.5, 1]), or a list's page
+ * sizes. [0, 1000, 2000] could be anyone's revenue, so it's refused.
  */
 function notData(array: ts.ArrayLiteralExpression, sf: ts.SourceFile): boolean {
   const numbers = array.elements.map((e) => Number(e.getText(sf)));
   const [first = 0, second = 0] = numbers;
   const step = second - first;
-  const even = step > 0 && numbers.every((n, i) => Number.isInteger(n) && n === first + i * step);
-  if (even && (first === 0 || (first === 1 && step === 1))) return true;
+  const even = step > 0 && numbers.every((n, i) => Math.abs(n - (first + i * step)) < 1e-9);
+  const last = numbers.at(-1);
+  if (even && ((step === 1 && (first === 0 || first === 1)) || (first === 0 && (last === 1 || last === 100))))
+    return true;
   let named: ts.Node = array.parent;
   while (ts.isJsxExpression(named) || ts.isAsExpression(named) || ts.isSatisfiesExpression(named)) named = named.parent;
   if (!ts.isJsxAttribute(named) && !ts.isPropertyAssignment(named) && !ts.isVariableDeclaration(named)) return false;
@@ -236,7 +239,7 @@ export function checkRules(files: Map<string, string>): Finding[] {
             add(
               "typed-figure",
               n,
-              "An array of numbers is typed data. Read it with useQuery, or declare it with useAssumption. (Positions counted from 0 or 1, a scale in even steps from 0, and page sizes in something named pageSizes are fine.)",
+              "An array of numbers is typed data. Read it with useQuery, or declare it with useAssumption. (Positions counted from 0 or 1, even steps from 0 to 1 or to 100, and page sizes in something named pageSizes are fine.)",
             );
         } else if (
           els.length >= 3 &&

@@ -16,7 +16,9 @@ const SHARED_DTS = `declare module "@opendash/app-runtime" {
    * A number in a row. Compare it, sort by it, add it up and put it in JSX as it is; where the data has none it is
    * null, which counts as 0 and draws nothing. It has no methods, since null has none: write it with \`format\`.
    */
-  export type RowNumber = number & { toFixed: never; toLocaleString: never; toString: never; toPrecision: never };
+  export type RowNumber = number & {
+    toFixed: never; toLocaleString: never; toString: never; toPrecision: never; toExponential: never;
+  };
   type Of<K extends string> = Ids extends { [P in K]: infer V } ? V & string : string;
   export type QueryId = Of<"queries">;
   export type FilterId = Of<"filters">;
@@ -48,21 +50,25 @@ export const APP_DTS = `/**
  */
 declare module "@opendash/app" {
   import type { JSX } from "react";
-  import type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell, Columns, RowNumber } from "@opendash/app-runtime";
+  import type { QueryId, FilterId, NamedResult, Result, Traced, Format, Derived, Assumption, Cell, Columns, RowNumber } from "@opendash/app-runtime";
   export type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell, RowNumber };
   /**
    * A row of a query: a number column is a RowNumber; a text column is string | null; a date column is its ISO text or
-   * null ("2026-09-01T00:00:00.000Z"); a yes/no column is the text "true" or "false". The query's key is never null.
+   * null ("2026-09-01T00:00:00.000Z"); a yes/no column is the text "true" or "false". Its dataset's key is never null.
    */
   export type Row<Q extends QueryId> = Q extends keyof Columns ? Columns[Q] : Record<string, unknown>;
   /** A query's columns, by name. */
   export type ColumnOf<Q extends QueryId> = keyof Row<Q> & string;
   /** A query's answer, its rows and cells named by its own columns. */
-  export type QueryResult<Q extends QueryId> = Omit<NamedResult, "rows" | "cell" | "col"> & {
+  export type QueryResult<Q extends QueryId> = Omit<NamedResult, "rows" | "cell" | "col" | "previous"> & Named<Q> & {
+    /** The period before, for a query that compares: the same columns. */
+    previous?: Omit<Result, "rows" | "cell" | "col"> & Named<Q>;
+  };
+  interface Named<Q extends QueryId> {
     rows: Row<Q>[];
     cell(row: number, column: ColumnOf<Q>): Cell;
     col<C extends ColumnOf<Q>>(column: C): ArrayLike<Row<Q>[C]>;
-  };
+  }
   export type Condition = [column: string, op: "in" | "contains" | ">=" | "<=" | "<" | "is null", value?: unknown];
   /**
    * A named query's answer under the App's filters: status loading, ok or error; rows; cell(row, column) a traced
@@ -139,8 +145,8 @@ export function idsDts(d: Definition, catalogs: Record<string, Catalog> = {}): s
     const sets = all[q.source.connection];
     const ds = sets && Object.hasOwn(sets, q.source.dataset) ? sets[q.source.dataset] : undefined;
     const kinds = outputKindsOf(q, ds);
-    // A row's key is never empty: the one the query declares, or the dataset's.
-    const key = q.select ? (q.key ?? ds?.key) : undefined;
+    // Only the dataset's own key is never empty: a query may name any column of its as its key.
+    const key = q.select ? ds?.key : undefined;
     return outputsOf(q)
       .map((name) => `${JSON.stringify(name)}: ${typeOf(kinds[name], name === key)}`)
       .join("; ");
