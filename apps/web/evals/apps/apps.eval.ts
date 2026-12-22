@@ -2,6 +2,7 @@ import { PICTURE_PREFIX } from "@opendash/apps/protocol";
 import { expect, test } from "@playwright/test";
 import { openApp, PEOPLE } from "./desk";
 import { countPage } from "./measure";
+import { manifest } from "./tickets";
 
 const app = (body: string, top = "", before = "") => ({
   "/App.tsx": `import { Chart, DataGrid, Source, useQuery, useRecord, useWork, Value } from "@opendash/app";
@@ -61,6 +62,68 @@ test.describe("work, from a piece the App drew itself", () => {
     expect(desk.saved).toEqual([]);
   });
 
+  test("nor on a timer just after something was pressed; and one press may change several, one after another", async ({
+    page,
+  }) => {
+    const desk = await openApp(
+      page,
+      app(
+        `<button type="button" onClick={async () => { for (const row of q.rows.slice(0, 3)) await work.set(row.id, { ownerId: work.me }); }}>Take three</button>
+<label>Say why <textarea onBlur={(e) => work.set(5003, { note: e.target.value })} /></label>`,
+        `const q = useQuery("q_queue"); const work = useWork(q);
+  useEffect(() => { const t = setInterval(() => { void work.set(5009, { note: "timer" }); }, 50); return () => clearInterval(t); }, []);`,
+      ),
+      { slow: () => 60 },
+    );
+    await desk.frame.getByRole("button", { name: "Take three" }).click();
+    await expect.poll(() => desk.saved.length).toBe(3);
+    await desk.frame.getByLabel("Say why").fill("They asked twice");
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(500);
+    expect(desk.saved.map((s) => s.set.key)).toEqual(["5000", "5001", "5002", "5003"]);
+  });
+
+  test("a hook turned to another list shows that list's work, never the last one's", async ({ page }) => {
+    const desk = await openApp(
+      page,
+      app(
+        `<button type="button" onClick={() => setAt("q_refunds")}>Refunds</button><p role="status">{work.status}: {work.of(5000).note ?? "nothing"}</p>`,
+        `const [at, setAt] = useState<"q_queue" | "q_refunds">("q_queue"); const q = useQuery(at); const work = useWork(q);`,
+        `import { useState } from "react";`,
+      ),
+      { had: { tickets: { "5000": { note: "about the ticket" } }, refunds: { "5001": { note: "another" } } } },
+    );
+    await expect(desk.frame.getByRole("status")).toHaveText("ok: about the ticket");
+    await desk.frame.getByRole("button", { name: "Refunds" }).click();
+    await expect(desk.frame.getByRole("status")).toHaveText("ok: nothing");
+  });
+
+  test("the 201st record on a page has its work too", async ({ page }) => {
+    const desk = await openApp(
+      page,
+      app(
+        `<p role="status">{q.rows.length}: {work.of(5240).status ?? "nothing"}</p><button type="button" onClick={() => work.set(5241, { status: "Taking it" })}>Take</button><p data-testid="next">{work.of(5241).status ?? "nothing"}</p>`,
+        `const q = useQuery("q_long"); const work = useWork(q);`,
+      ),
+      { had: { tickets: { "5240": { status: "Taking it" } } } },
+    );
+    await expect(desk.frame.getByRole("status")).toHaveText("250: Taking it");
+    await desk.frame.getByRole("button", { name: "Take" }).click();
+    await expect(desk.frame.getByTestId("next")).toHaveText("Taking it");
+  });
+
+  test("two changes answered out of order both stay", async ({ page }) => {
+    const desk = await openApp(page, CARDS, { slow: (set) => (set.key === "5000" ? 1500 : 20) });
+    await desk.frame.getByRole("button", { name: "Take 5000" }).click();
+    await desk.frame.getByRole("button", { name: "Take 5001" }).click();
+    await expect(desk.frame.getByTestId("with-5001")).toHaveText("Maya · Taking it");
+    // The first one's answer, from before the second was made, is still on its way.
+    await expect(desk.frame.getByTestId("with-5000")).toHaveText("no one · waiting");
+    await expect(desk.frame.getByTestId("with-5000")).toHaveText("Maya · Taking it");
+    await page.waitForTimeout(100);
+    expect(await desk.frame.getByTestId("with-5001").textContent()).toBe("Maya · Taking it");
+  });
+
   test("someone who only reads sees who has what, and no way to change it", async ({ page }) => {
     const desk = await openApp(page, CARDS, { canWork: false });
     await expect(desk.frame.getByTestId("with-5000")).toBeVisible();
@@ -86,6 +149,47 @@ test.describe("the table", () => {
     });
   }
 
+  test("a note is changed only by writing it, and what's being written outlives another save", async ({ page }) => {
+    const note = "Called them\nBack on Monday";
+    const desk = await openApp(page, TABLE, { had: { tickets: { "5000": { note } } }, slow: () => 400 });
+    const row = desk.frame.locator(".od-tr").first();
+    await row.click({ position: { x: 60, y: 10 } });
+    // Passed through with the keyboard: its two lines stay two lines.
+    await row.getByLabel("Note on 5000").focus();
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(100);
+    expect(desk.saved).toEqual([]);
+    // Written while a follow-up is being saved: still there when that comes back, then saved itself.
+    await row.getByLabel("Note, follow-up and history of 5000").click();
+    const card = desk.frame.locator(".od-work-card");
+    await card.getByLabel("Follow up on 5000").fill("2026-10-12");
+    await card.getByLabel("Note on 5000").fill("Refund sent");
+    await expect.poll(() => desk.saved.length).toBe(1);
+    await page.waitForTimeout(600);
+    await expect(card.getByLabel("Note on 5000")).toHaveValue("Refund sent");
+    await page.keyboard.press("Tab");
+    await expect.poll(() => desk.saved.at(-1)?.set).toEqual({ key: "5000", note: "Refund sent" });
+  });
+
+  test("however many columns it has, who has a ticket stays in sight and can be set", async ({ page }) => {
+    const desk = await openApp(page, app(`<DataGrid query="q_queue" />`), { width: 820 });
+    const table = await desk.frame.locator(".od-table, .od-grid").first().boundingBox();
+    const row = desk.frame.locator(".od-tr").first();
+    await row.click({ position: { x: 60, y: 10 } });
+    const owner = row.getByLabel("Owner of 5000");
+    const box = await owner.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual((table?.x ?? 0) + (table?.width ?? 0));
+    await owner.selectOption({ label: "Bob" });
+    await expect.poll(() => desk.saved.length).toBe(1);
+    // On top of the columns that pass under it, not behind them.
+    const status = await row.getByLabel("Status of 5000").boundingBox();
+    const top = await desk.frame.evaluate(
+      ([x, y]) => document.elementFromPoint(x as number, y as number)?.className,
+      [(status?.x ?? 0) + 20, (status?.y ?? 0) + 8],
+    );
+    expect(top).toContain("od-work-status");
+  });
+
   test("a table with more than it has room for is said, by the column that's cut", async ({ page }) => {
     const desk = await openApp(page, app(`<div style={{ width: 460 }}><DataGrid query="q_all" /></div>`));
     const { findings } = await desk.probe();
@@ -103,6 +207,38 @@ test("a source is said once, however many pieces read it", async ({ page }) => {
     ),
   );
   await expect(desk.frame.locator(".od-source:visible")).toHaveCount(1);
+});
+
+test("a layout kept hidden takes no source line from the one in sight", async ({ page }) => {
+  const desk = await openApp(
+    page,
+    app(
+      `<section style={{ display: wide ? "block" : "none" }}><Source query="q_waiting" /></section>
+<section data-testid="phone" style={{ display: wide ? "none" : "block" }}><Source query="q_week" /></section>
+<button type="button" onClick={() => setWide(false)}>Phone</button>`,
+      `const [wide, setWide] = useState(true); useQuery("q_waiting"); useQuery("q_week");`,
+      `import { useState } from "react";`,
+    ),
+  );
+  await expect(desk.frame.locator(".od-source:visible")).toHaveCount(1);
+  await desk.frame.getByRole("button", { name: "Phone" }).click();
+  await expect(desk.frame.getByTestId("phone").locator(".od-source:visible")).toHaveCount(1);
+});
+
+test("a name of its own is no use of the kit's work", async ({ page }) => {
+  const { q_queue: _q, q_long: _l, q_refunds: _r, ...queries } = manifest.queries;
+  const desk = await openApp(
+    page,
+    {
+      "/App.tsx": `import { useQuery } from "@opendash/app";
+// useWork(q) was here once.
+const useWork = (n: number) => n + 1;
+export default function App() { const q = useQuery("q_waiting"); return <p role="status">{q.status} {useWork(1)}</p>; }
+`,
+    },
+    { definition: { ...manifest, queries } },
+  );
+  await expect(desk.frame.getByRole("status")).toHaveText("ok 2");
 });
 
 test.describe("the picture the analyst sees", () => {

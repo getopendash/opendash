@@ -29,7 +29,15 @@ export interface Desk {
 export async function openApp(
   page: Page,
   files: Record<string, string>,
-  opts: { width?: number; canWork?: boolean; definition?: Definition } = {},
+  opts: {
+    width?: number;
+    canWork?: boolean;
+    definition?: Definition;
+    /** Work kept before it opens, by dataset and record. */
+    had?: Record<string, Record<string, Partial<WorkState["work"][number]>>>;
+    /** How long the server takes to answer a change, in ms. */
+    slow?: (set: Record<string, unknown>) => number;
+  } = {},
 ): Promise<Desk> {
   const definition = opts.definition ?? manifest;
   const built = await checkParts({ files, definition, catalogs });
@@ -37,9 +45,20 @@ export async function openApp(
   const { bundle, bundleHash } = built;
   const width = opts.width ?? 1280;
   const saved: Desk["saved"] = [];
-  const work = new Map<string, WorkState["work"][number]>();
+  type Kept = WorkState["work"][number];
+  const work = new Map<string, Map<string, Kept>>();
+  let changes = 0;
+  const change = (dataset: string, key: string, to: Partial<Kept>) => {
+    const kept = work.get(dataset) ?? new Map<string, Kept>();
+    work.set(dataset, kept);
+    const had = kept.get(key) ?? { key, ownerId: null, status: null, note: null, followUp: null };
+    const updatedAt = new Date(Date.UTC(2026, 9, 7, 8, 0, changes++)).toISOString();
+    kept.set(key, { ...had, ...to, key, updatedBy: ME, updatedAt });
+  };
+  for (const [dataset, records] of Object.entries(opts.had ?? {}))
+    for (const [key, to] of Object.entries(records)) change(dataset, key, to);
   // One reader, answered one at a time, as the worker does.
-  await page.exposeFunction("__answer", (name: string, a: Record<string, unknown>) => {
+  await page.exposeFunction("__answer", async (name: string, a: Record<string, unknown>) => {
     if (name === DASHBOARD_TOOLS.query) {
       return (a.requests as { id: string; query: string; record?: string | number }[]).map((r) => ({
         id: r.id,
@@ -49,16 +68,18 @@ export async function openApp(
     }
     if (name !== DASHBOARD_TOOLS.work) return null;
     const set = a.set as (Record<string, string | null> & { key: string }) | undefined;
+    const dataset = definition.queries[String(a.section)]?.source.dataset ?? "";
     if (set) {
       saved.push({ section: String(a.section), set });
-      const had = work.get(set.key);
-      const next = { ownerId: null, status: null, note: null, followUp: null, ...had, ...set };
-      work.set(set.key, { ...next, updatedBy: ME, updatedAt: "2026-10-07T08:00:00.000Z" });
+      change(dataset, set.key, set);
     }
-    const keys = new Set([...(a.keys as string[]), ...(set ? [set.key] : [])]);
+    // At most 200 records a read, as the server answers.
+    const keys = new Set([...(a.keys as string[]), ...(set ? [set.key] : [])].slice(0, 200));
     const canWork = opts.canWork ?? true;
+    const now = [...(work.get(dataset)?.values() ?? [])].filter((w) => keys.has(w.key));
+    if (set && opts.slow) await new Promise((r) => setTimeout(r, opts.slow?.(set)));
     return {
-      work: [...work.values()].filter((w) => keys.has(w.key)),
+      work: now,
       people: PEOPLE,
       canWork,
       me: canWork ? ME : null,

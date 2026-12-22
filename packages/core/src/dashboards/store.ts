@@ -366,7 +366,8 @@ const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed
  * cut to its kind and 300 characters, at most 20 a width and three widths.
  *
  * A picture of the page shows the person's data, so it's kept only for the analyst's run that saved this revision, while
- * that run is working, and it's gone once the run has looked (takeRenderPictures) or the draft is saved again.
+ * that run is working: it's gone once the run has looked (takeRenderPictures), once it ends (runs/ledger.ts
+ * dropPictures) or once the draft is saved again.
  */
 export async function saveRenderCheck(
   tx: TenantTx,
@@ -389,10 +390,13 @@ export async function saveRenderCheck(
   // Read and written under the draft's row lock, only while it still holds this revision, and only by whoever saved
   // it: the check runs that person's code, and what it measured is kept where they read it. Measured in someone else's
   // browser, it could carry what that person's own data drew back to the code's author.
-  const [draft] = await tx.execute<{ check: StoredCheck | null; building: boolean }>(sql`
-    select r.render_check as check,
-      exists (select 1 from app.run x where x.org_id = r.org_id and x.id = (r.undo->>'runId')::uuid
-        and r.undo->>'after' = r.revision and x.status = 'running') as building
+  const [by] = await tx.execute<{ run: string | null }>(sql`
+    select undo->>'runId' as run from app.dashboard_draft
+    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and revision = ${input.revision}
+      and undo->>'after' = revision`);
+  const building = by?.run ? await holdWorking(tx, actor.orgId, by.run) : false;
+  const [draft] = await tx.execute<{ check: StoredCheck | null; run: string | null }>(sql`
+    select r.render_check as check, r.undo->>'runId' as run
     from app.dashboard_draft r
     join app.dashboard d on d.org_id = r.org_id and d.id = r.dashboard_id
     where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId} and r.revision = ${input.revision}
@@ -402,9 +406,10 @@ export async function saveRenderCheck(
   const widths = draft.check?.revision === input.revision ? { ...draft.check.widths } : {};
   if (!(String(width) in widths) && Object.keys(widths).length >= 3) return false;
   widths[String(width)] = entry;
+  const wanted = building && draft.run === by?.run;
   const pictures = {
-    ...(draft.building && draft.check?.revision === input.revision ? draft.check.pictures : {}),
-    ...(draft.building && input.picture && isJpeg(input.picture) ? { [width]: input.picture } : {}),
+    ...(wanted && draft.check?.revision === input.revision ? draft.check.pictures : {}),
+    ...(wanted && input.picture && isJpeg(input.picture) ? { [width]: input.picture } : {}),
   };
   const check: StoredCheck = {
     revision: input.revision,
@@ -428,26 +433,38 @@ export async function renderCheckOf(tx: TenantTx, actor: Actor, dashboardId: str
 }
 
 /**
+ * Whether a run is working (this attempt of it, when given), its row held until this transaction ends: a run's end
+ * waits for it, so nothing is kept for a run that's over. Taken before the draft's row, as a run's own writes do.
+ */
+async function holdWorking(tx: TenantTx, orgId: string, runId: string, attempt?: number): Promise<boolean> {
+  const [row] = await tx.execute(sql`
+    select 1 from app.run where org_id = ${orgId} and id = ${runId}::uuid and status = 'running'
+      ${attempt === undefined ? sql`` : sql`and attempt = ${attempt}`}
+    for share`);
+  return Boolean(row);
+}
+
+/**
  * The pictures of the draft as it is now, taken out: each is looked at once, by the run that saved it, and no copy of
- * what it shows stays. None for anyone else, or for a draft saved since.
+ * what it shows stays. None for another run, which leaves them for the one they're for, or for a draft saved since.
  */
 export async function takeRenderPictures(
   tx: TenantTx,
   actor: Actor,
   dashboardId: string,
-  runId: string,
+  run: { id: string; attempt: number },
 ): Promise<RenderPicture[]> {
   await editable(tx, actor, dashboardId);
-  const [row] = await tx.execute<{ check: StoredCheck | null; mine: boolean; revision: string | null }>(sql`
-    select render_check as check, revision, coalesce(undo->>'runId' = ${runId}, false) as mine
-    from app.dashboard_draft
+  if (!(await holdWorking(tx, actor.orgId, run.id, run.attempt))) return [];
+  const [row] = await tx.execute<{ check: StoredCheck | null }>(sql`
+    select render_check as check from app.dashboard_draft
     where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and render_check ? 'pictures'
+      and render_check->>'revision' = revision and undo->>'runId' = ${run.id}
     for update`);
   if (!row?.check?.pictures) return [];
   await tx.execute(sql`
     update app.dashboard_draft set render_check = render_check - 'pictures'
     where org_id = ${actor.orgId} and dashboard_id = ${dashboardId}`);
-  if (!row.mine || row.check.revision !== row.revision) return [];
   return Object.entries(row.check.pictures)
     .map(([width, data]) => ({ width: Number(width), data }))
     .sort((a, b) => b.width - a.width);
@@ -535,7 +552,7 @@ export async function undoRun(
     update app.dashboard_draft set definition = ${JSON.stringify(definition)}::jsonb,
       parts = ${JSON.stringify(b.parts ?? {})}::jsonb, bundle = ${b.bundle}, bundle_hash = ${b.bundleHash},
       runtime_hash = ${b.runtimeHash}, revision = ${revision}, base_version = ${b.baseVersion},
-      updated_by = ${b.savedBy ?? d.owner_id}, updated_at = now(), undo = null
+      updated_by = ${b.savedBy ?? d.owner_id}, updated_at = now(), undo = null, render_check = null
     where org_id = ${actor.orgId} and dashboard_id = ${dashboardId}`);
   return { revision };
 }

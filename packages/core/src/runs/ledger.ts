@@ -481,6 +481,7 @@ export async function claimRun(
         });
         // Drafters an earlier attempt started end with it: nothing would run them for an ended lead.
         await endChildren(tx, { orgId: job.orgId, id: job.runId });
+        await dropPictures(tx, { orgId: job.orgId, id: job.runId });
         await passOnFollowUps(tx, deps.boss, { orgId: job.orgId, id: job.runId });
         return null;
       }
@@ -1362,6 +1363,16 @@ export async function childRun(
   return created ? { runId, created: true } : { runId: (await found()) as string, created: false };
 }
 
+/**
+ * The pictures a run's browser sent of the draft it saved, gone when the run ends without having looked (stopped, timed
+ * out, failed): they show the person's data, and nothing else reads them (dashboards/store.ts saveRenderCheck).
+ */
+async function dropPictures(tx: TenantTx, run: { orgId: string; id: string }) {
+  await tx.execute(sql`
+    update app.dashboard_draft set render_check = render_check - 'pictures'
+    where org_id = ${run.orgId} and undo->>'runId' = ${run.id} and render_check ? 'pictures'`);
+}
+
 /** A parent's children still under way when it ends, ended with it: none is left running with no one to run it. */
 async function endChildren(tx: TenantTx, parent: { orgId: string; id: string }) {
   const ended = await tx.execute<{ id: string; attempt: number }>(sql`
@@ -1518,6 +1529,7 @@ export async function finalizeRun(
       where org_id = ${run.orgId} and id = ${run.id}`);
     await appendEvent(tx, run, "run_end", { status, outcome: outcome.kind });
     await endChildren(tx, run);
+    await dropPictures(tx, run);
     await passOnFollowUps(tx, deps.boss, run);
     // The verified queries this answer followed guided one more answer: counted here, with the run's end, once.
     const followed =
@@ -1561,6 +1573,7 @@ export async function failRunFromQueue(
       outcome: "no_answer",
     });
     await endChildren(tx, { orgId: job.orgId, id: job.runId });
+    await dropPictures(tx, { orgId: job.orgId, id: job.runId });
     await passOnFollowUps(tx, deps.boss, { orgId: job.orgId, id: job.runId });
     return true;
   });

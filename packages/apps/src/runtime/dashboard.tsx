@@ -17,6 +17,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -41,7 +42,7 @@ import {
   type SummaryState,
   type WorkState,
 } from "../protocol";
-import { callTool, notify, pressedJustNow } from "./bridge";
+import { asPressed, callTool, notify, pressedNow } from "./bridge";
 import { type ChartInput, drawChart, human, Palette } from "./charts";
 import { DateRange, InlineLabels, ValuePicker } from "./controls";
 import {
@@ -893,6 +894,7 @@ function GridSection({ s }: { s: GridSpec }) {
       ) : null}
       {historyKey && s.work ? (
         <WorkHistory
+          key={historyKey}
           s={s}
           result={result}
           recordKey={historyKey}
@@ -1128,7 +1130,8 @@ const own = {
 const FIELD_WORDS = { owner: "the owner", status: "the status", note: "a note", follow_up: "the follow-up" } as const;
 
 /**
- * A worked record: where it stands, its note, and its history, newest first: who changed what, when.
+ * A worked record: where it stands, its note, and its history, newest first: who changed what, when. Keyed by its
+ * record where it's drawn: another one starts from nothing, and a save still under way never touches it.
  * Read for the record as this viewer may see it (a list read with each person's own account: from their read).
  */
 function WorkHistory({
@@ -1152,17 +1155,12 @@ function WorkHistory({
   const save = (patch: WorkChange) =>
     void onSave(recordKey, patch).then((ok) => {
       if (!ok) return;
-      setDraft(null);
+      if ("note" in patch) setDraft((was) => draftAfter(was ?? undefined, patch.note) ?? null);
       setSaves((n) => n + 1);
     });
   const [error, setError] = useState<string | null>(null);
   const snapshot = result.service?.snapshot;
-  // Another record starts from nothing; the same one, saved, keeps what it shows while its history is read again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the record changes
-  useEffect(() => {
-    setState(null);
-    setDraft(null);
-  }, [recordKey]);
+  const dataset = datasetOf(store.definition.queries[s.id]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after each save
   useEffect(() => {
     let stopped = false;
@@ -1174,6 +1172,7 @@ function WorkHistory({
       ...(snapshot ? { snapshot } : {}),
     })
       .then((got) => {
+        keepWork(dataset, got);
         if (!stopped) setState(got);
       })
       .catch((e: unknown) => {
@@ -1352,8 +1351,18 @@ function rowTools(s: GridSpec, result: NamedResult, onHistory: (key: string) => 
   };
 }
 
-/** What a save says to every other piece showing the same records: a card and a list never disagree. */
-const workHeard = new Set<(kept: { dataset: string; from: object; got: WorkState }) => void>();
+/**
+ * What's known of each record's work, by dataset: the last change to it, whichever answer brought it and in whatever
+ * order they came. Every piece that shows a record reads it here, so a card and a list never disagree.
+ */
+const workKnown = new Map<string, Map<string, WorkState["work"][number]>>();
+const workHeard = new Set<() => void>();
+const keepWork = (dataset: string, got: WorkState) => {
+  const known = workKnown.get(dataset) ?? new Map<string, WorkState["work"][number]>();
+  workKnown.set(dataset, known);
+  for (const w of got.work) if ((known.get(w.key)?.updatedAt ?? "") <= w.updatedAt) known.set(w.key, w);
+  for (const heard of workHeard) heard();
+};
 
 /** What changes on a record: only what's given; null clears it. */
 export type WorkChange = {
@@ -1370,40 +1379,50 @@ export type WorkChange = {
  */
 function useKeptWork(section: string, declared: NamedQuery["work"], result: NamedResult) {
   const store = useStore();
-  const q = store.definition.queries[section];
-  const dataset = q ? `${q.source.connection}\u0000${q.source.dataset}` : "";
+  const dataset = datasetOf(store.definition.queries[section]);
   const keyCol = result.key;
   const keys =
     declared && keyCol && result.status !== "error"
-      ? result.rows
-          .map((r) => String(r[keyCol] ?? ""))
-          .filter(Boolean)
-          .slice(0, WORK_KEYS)
+      ? [...new Set(result.rows.map((r) => String(r[keyCol] ?? "")).filter(Boolean))]
       : [];
   const keysText = keys.join("\u0001");
   const snapshot = result.service?.snapshot;
-  const [state, setState] = useState<WorkState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // The rows on screen now: an answer for other rows (a page left, a save that came back late) isn't shown here.
-  const shown = useRef(keysText);
-  shown.current = keysText;
+  // Whose words these are: a piece turned to another query shows none of the last one's rights, people or errors.
+  const on = `${section}\u0000${dataset}`;
+  const [who, setWho] = useState<{ on: string; got: WorkState } | null>(null);
+  const [problem, setProblem] = useState<{ on: string; message: string } | null>(null);
+  const setError = (message: string | null) => setProblem(message === null ? null : { on, message });
   // A record being saved: its controls wait, so two changes to it never cross.
   const [saving, setSaving] = useState<Set<string>>(new Set());
-  const self = useRef({}).current;
+  const [, heard] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    workHeard.add(heard);
+    return () => {
+      workHeard.delete(heard);
+    };
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again when the keys shown change
   useEffect(() => {
     if (!declared || !keys.length) return;
     let stopped = false;
-    callTool<WorkState>(DASHBOARD_TOOLS.work, {
-      revision: store.revision,
-      section,
-      keys,
-      ...(snapshot ? { snapshot } : {}),
-    })
-      .then((got) => {
-        if (stopped) return;
-        setState(got);
-        setError(null);
+    const pages = Array.from({ length: Math.ceil(keys.length / WORK_KEYS) }, (_, i) =>
+      keys.slice(i * WORK_KEYS, (i + 1) * WORK_KEYS),
+    );
+    Promise.all(
+      pages.map((page) =>
+        callTool<WorkState>(DASHBOARD_TOOLS.work, {
+          revision: store.revision,
+          section,
+          keys: page,
+          ...(snapshot ? { snapshot } : {}),
+        }),
+      ),
+    )
+      .then((all) => {
+        for (const got of all) keepWork(dataset, got);
+        if (stopped || !all[0]) return;
+        setWho({ on, got: all[0] });
+        setProblem(null);
       })
       .catch((e: unknown) => {
         if (!stopped) setError(e instanceof Error ? e.message : "Its work didn't load.");
@@ -1411,36 +1430,19 @@ function useKeptWork(section: string, declared: NamedQuery["work"], result: Name
     return () => {
       stopped = true;
     };
-  }, [keysText, store.revision, snapshot]);
-  // Another piece saved a record this one shows too: the same words here, without asking again.
-  useEffect(() => {
-    const heard = (m: { dataset: string; from: object; got: WorkState }) => {
-      if (m.from === self || m.dataset !== dataset) return;
-      const mine = new Set(shown.current.split("\u0001"));
-      const news = m.got.work.filter((w) => mine.has(w.key));
-      if (!news.length) return;
-      const said = new Set(news.map((w) => w.key));
-      setState((now) => (now ? { ...now, work: [...now.work.filter((w) => !said.has(w.key)), ...news] } : now));
-    };
-    workHeard.add(heard);
-    return () => {
-      workHeard.delete(heard);
-    };
-  }, [dataset, self]);
+  }, [on, keysText, store.revision, snapshot]);
   const save = async (key: string, patch: WorkChange): Promise<boolean> => {
-    const at = keysText;
     setError(null);
     setSaving((now) => new Set(now).add(key));
     try {
       const got = await callTool<WorkState>(DASHBOARD_TOOLS.work, {
         revision: store.revision,
         section,
-        keys,
+        keys: [key],
         set: { key, ...patch },
         ...(snapshot ? { snapshot } : {}),
       });
-      if (shown.current === at) setState(got);
-      for (const heard of workHeard) heard({ dataset, from: self, got });
+      keepWork(dataset, got);
       return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "It wasn't saved.");
@@ -1453,8 +1455,17 @@ function useKeptWork(section: string, declared: NamedQuery["work"], result: Name
       });
     }
   };
-  return { keys, state, error, setError, saving, save };
+  const known = workKnown.get(dataset);
+  const state: WorkState | null =
+    who?.on === on ? { ...who.got, work: keys.flatMap((k) => known?.get(k) ?? []) } : null;
+  return { keys, state, error: problem?.on === on ? problem.message : null, setError, saving, save };
 }
+
+const datasetOf = (q: NamedQuery | undefined) => (q ? `${q.source.connection}\u0000${q.source.dataset}` : "");
+
+/** A note's draft once a save came back: gone when it's what was saved, kept when more was written since. */
+const draftAfter = (draft: string | undefined, saved: string | null | undefined): string | undefined =>
+  draft === undefined || (draft.trim() || null) === (saved ?? null) ? undefined : draft;
 
 /** Records one answer asks work for at once (the server's own limit). */
 const WORK_KEYS = 200;
@@ -1499,16 +1510,19 @@ export function useWork(result: NamedResult) {
     },
     saving: (key: string | number | null | undefined) => saving.has(String(key ?? "")),
     set: async (key: string | number, change: WorkChange): Promise<boolean> => {
-      if (!pressedJustNow()) {
+      if (!pressedNow()) {
         kept.setError("A change is saved from something you press, never by itself.");
         return false;
       }
-      return kept.save(String(key), change);
+      const ok = await kept.save(String(key), change);
+      // What the same press goes on to do once it's saved (the next record of several) is still that press.
+      asPressed();
+      return ok;
     },
     /** The query's declared actions: each is confirmed on OpenDash's own dialog before anything is sent. */
     actions: (q?.actions ?? []).map((a) => ({ id: a.id, label: a.label })),
     act: (key: string | number, action: string) => {
-      if (!pressedJustNow() || !q?.actions?.some((a) => a.id === action)) return;
+      if (!pressedNow() || !q?.actions?.some((a) => a.id === action)) return;
       notify(FRAME_METHODS.act, {
         section,
         action,
@@ -1518,7 +1532,7 @@ export function useWork(result: NamedResult) {
     },
     /** Opens the analyst on this record, for a question about it. */
     ask: (key: string | number) => {
-      if (pressedJustNow()) notify(FRAME_METHODS.section, { section, action: "ask", record: String(key) });
+      if (pressedNow()) notify(FRAME_METHODS.section, { section, action: "ask", record: String(key) });
     },
   };
 }
@@ -1550,9 +1564,9 @@ function useWorkColumns(
   const save = (key: string, patch: WorkChange) =>
     void saveWork(key, patch).then((ok) => {
       if (!ok || !("note" in patch)) return;
-      setDrafts((d) => {
-        const { [key]: _done, ...rest } = d;
-        return rest;
+      setDrafts(({ [key]: was, ...rest }) => {
+        const left = draftAfter(was, patch.note);
+        return left === undefined ? rest : { ...rest, [key]: left };
       });
     });
   const keyOf = (i: number) => String(result.rows[i]?.[keyCol] ?? "");
@@ -1562,6 +1576,7 @@ function useWorkColumns(
   const columns: Column[] = [
     {
       key: "__owner",
+      pin: "wide",
       room: { min: 112, want: 112, grows: false },
       label: "Owner",
       render: (i) => {
@@ -1590,6 +1605,7 @@ function useWorkColumns(
     },
     {
       key: "__status",
+      pin: "wide",
       room: { min: 112, want: 112, grows: false },
       label: "Status",
       render: (i) => {
@@ -1653,8 +1669,9 @@ function useWorkColumns(
       render: (i) => {
         const w = byKey.get(keyOf(i));
         return open(i) ? (
-          <input
+          <textarea
             className="od-work-note"
+            rows={1}
             aria-label={`Note on ${keyOf(i)}`}
             placeholder="Add a note"
             value={drafts[keyOf(i)] ?? w?.note ?? ""}
@@ -1663,19 +1680,18 @@ function useWorkColumns(
               const v = e.target.value;
               setDrafts((d) => ({ ...d, [keyOf(i)]: v }));
             }}
-            onBlur={(e) => {
-              const v = e.target.value.trim();
-              if (v !== (w?.note ?? "")) save(keyOf(i), { note: v || null });
-              else
-                setDrafts((d) => {
-                  const { [keyOf(i)]: _same, ...rest } = d;
-                  return rest;
-                });
+            onBlur={() => {
+              // Only what was written here: one just passed through stays as it is.
+              const v = drafts[keyOf(i)]?.trim();
+              if (v !== undefined && v !== (w?.note ?? "")) save(keyOf(i), { note: v || null });
+              else setDrafts(({ [keyOf(i)]: _same, ...rest }) => rest);
             }}
             onClick={own.onClick}
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key !== "Enter" || e.shiftKey) return;
+              e.preventDefault();
+              e.currentTarget.blur();
             }}
           />
         ) : (
@@ -1687,7 +1703,10 @@ function useWorkColumns(
   const kept = result.rows.map((_r, i) => byKey.get(keyOf(i)));
   const has = { __follow: kept.some((w) => w?.followUp), __note: kept.some((w) => w?.note) };
   return {
-    columns: columns.filter((c) => has[c.key as keyof typeof has] ?? true),
+    // Who has it and where it stands last: they stay in sight at the edge however many columns the data has.
+    columns: columns
+      .filter((c) => has[c.key as keyof typeof has] ?? true)
+      .sort((x, y) => (x.pin ? 1 : 0) - (y.pin ? 1 : 0)),
     error,
     save: saveWork,
   };
@@ -1909,29 +1928,51 @@ export function DataGrid(props: GridProps) {
   return <GridSection s={{ ...declared, ...props, id: props.query }} />;
 }
 
-/** Every source line on the page, by its words: only the last of the same words shows, like a note at the foot. */
-const sourceLines = new Map<string, Set<{ el: HTMLElement; show(on: boolean): void }>>();
+/**
+ * Every source line on the page, by its words: only the last one in sight shows, like a note at the foot, and says how
+ * far each piece it stands for is verified. A layout kept hidden (a phone's, on a desktop) takes no line from the other.
+ */
+interface SourceLine {
+  el: HTMLElement;
+  why: string;
+  show(whys: string | null): void;
+}
+const sourceLines = new Map<string, Set<SourceLine>>();
+/** Whether the place a line stands in is drawn: the line itself may be the one that's put away. */
+const isDrawn = (el: HTMLElement): boolean => {
+  let at = el.parentElement;
+  while (at && getComputedStyle(at).display === "contents") at = at.parentElement;
+  return !at || at.getClientRects().length > 0;
+};
 const settleSource = (where: string) => {
   const lines = [...(sourceLines.get(where) ?? [])].sort((a, b) =>
     a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
   );
-  for (const [i, l] of lines.entries()) l.show(i === lines.length - 1);
+  const inSight = lines.filter((l) => isDrawn(l.el));
+  const last = inSight.at(-1);
+  const whys = [...new Set(inSight.map((l) => l.why).filter(Boolean))].join(". ");
+  for (const l of lines) l.show(l === last || !last ? whys : null);
 };
-/** Whether this line is the one that says it: three pieces on one table's rows said the same thing three times. */
-function useSaysSource(where: string, line: { current: HTMLElement | null }): boolean {
-  const [on, setOn] = useState(true);
+/** What this line says of its pieces, or null when another line says it. */
+function useSaysSource(where: string, why: string, line: { current: HTMLElement | null }): string | null {
+  const [says, setSays] = useState<string | null>(why);
   useLayoutEffect(() => {
-    if (!where || !line.current) return;
-    const mine = { el: line.current, show: setOn };
+    const el = line.current;
+    if (!where || !el) return;
+    const mine: SourceLine = { el, why, show: setSays };
     const all = sourceLines.get(where) ?? new Set();
     sourceLines.set(where, all.add(mine));
     settleSource(where);
+    // The place it stands in shown or hidden: who says it is settled again.
+    const seen = new ResizeObserver(() => settleSource(where));
+    if (el.parentElement) seen.observe(el.parentElement);
     return () => {
+      seen.disconnect();
       all.delete(mine);
       settleSource(where);
     };
-  }, [where, line]);
-  return on;
+  }, [where, why, line]);
+  return says;
 }
 
 /**
@@ -1944,10 +1985,9 @@ export function Source({ query }: { query: string }) {
   const read = useStore().reads[query];
   const where = read ? [read.source, read.dataset].filter(Boolean).join(" · ") : "";
   const line = useRef<HTMLParagraphElement>(null);
-  const says = useSaysSource(where, line);
-  if (!read) return null;
-  const why =
-    read.provenance === "verified"
+  const why = !read
+    ? ""
+    : read.provenance === "verified"
       ? "Verified: definitions an admin released"
       : read.provenance === "table"
         ? "The analyst's own SQL over the source's tables: checked to run safely, not verified by an admin"
@@ -1956,8 +1996,10 @@ export function Source({ query }: { query: string }) {
           : read.provenance === "unverified"
             ? "A definition not released by an admin yet: its checks passed"
             : "";
+  const says = useSaysSource(where, why, line);
+  if (!read) return null;
   return (
-    <p ref={line} className="od-source" hidden={!says} title={[where, why].filter(Boolean).join(". ")}>
+    <p ref={line} className="od-source" hidden={says === null} title={[where, says].filter(Boolean).join(". ")}>
       <Mark mark={read.mark} />
       <span className="od-source-text">{where}</span>
     </p>

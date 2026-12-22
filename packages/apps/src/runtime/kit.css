@@ -1282,6 +1282,15 @@ select {
 }
 
 /* ---- working in it: a list's owner, status, follow-up and note -------------------------------------------- */
+/* One line in its row; a note of several is whole in the row's ⋯. */
+textarea.od-work-note {
+  display: block;
+  width: 100%;
+  line-height: 24px;
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+}
 .od-work-select,
 .od-work-date,
 .od-work-note {
@@ -1397,6 +1406,14 @@ select {
 }
 .od-tr.od-clickable:hover .od-pin {
   background: var(--surface-secondary);
+}
+[data-pinned]:not([data-narrow]) .od-pin + .od-pin {
+  box-shadow: none;
+}
+/* Pinned only where the table is wide enough to hold them beside its data: on a phone they scroll with the rest. */
+[data-narrow] .od-pin-wide {
+  transform: none;
+  box-shadow: none;
 }
 .od-th.od-th-static {
   cursor: default;

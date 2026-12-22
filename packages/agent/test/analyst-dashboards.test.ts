@@ -368,7 +368,9 @@ describe("the analyst builds dashboards", () => {
     // The run is over: the same page measured again keeps none.
     await measured();
     expect(await kept()).toEqual([]);
-    expect(await s.tenant((tx) => takeRenderPictures(tx, actor, dashboardId, thread.runId))).toEqual([]);
+    expect(
+      await s.tenant((tx) => takeRenderPictures(tx, actor, dashboardId, { id: thread.runId, attempt: 1 })),
+    ).toEqual([]);
   });
 
   it("changes it on what it opened: never a second of its title, never over a change made since", async () => {

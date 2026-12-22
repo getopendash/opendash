@@ -7,7 +7,7 @@ import type { Definition } from "@opendash/apps/dashboard";
 import { sql, uuidv7 } from "@opendash/db";
 import { createOrg } from "@opendash/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type DashboardQueryJob, dashboards, memberLeft, setColumnSensitivity } from "../src";
+import { type DashboardQueryJob, dashboards, finalizeRun, memberLeft, setColumnSensitivity } from "../src";
 
 import { member, verifiedSource } from "./helpers/checks";
 import type { LearnedSource } from "./helpers/learned-source";
@@ -1052,8 +1052,9 @@ describe("the render check's pictures", () => {
       values (${s.orgId}, ${message}, ${thread}, 1, 'user', ${s.userId},
         ${s.t.owner.json({ role: "user", content: "Build it" })}, 'Build it')`;
     const status = (to: string) => s.t.owner`update app.run set status = ${to} where id = ${run}`;
-    await s.t.owner`insert into app.run (org_id, id, thread_id, connection_id, trigger, input_message_id, model, status)
-      values (${s.orgId}, ${run}, ${thread}, ${s.connectionId}, 'user', ${message}, 'claude-haiku-5-5', 'running')`;
+    await s.t
+      .owner`insert into app.run (org_id, id, thread_id, connection_id, trigger, input_message_id, model, status, attempt)
+      values (${s.orgId}, ${run}, ${thread}, ${s.connectionId}, 'user', ${message}, 'claude-haiku-5-5', 'running', 1)`;
     const saved = async (title: string, runId?: string) => {
       const at = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.draftAt ?? null;
       const r = await s.tenant((tx) =>
@@ -1070,14 +1071,18 @@ describe("the render check's pictures", () => {
     const jpeg = "/9j/4AAQSkZJRg==";
     const keep = (revision: string, width: number, picture = jpeg) =>
       s.tenant((tx) => saveRenderCheck(tx, maya(), id, { revision, width, findings: [], picture }));
-    const take = (runId = run) => s.tenant((tx) => takeRenderPictures(tx, maya(), id, runId));
+    const take = (runId = run, attempt = 1) =>
+      s.tenant((tx) => takeRenderPictures(tx, maya(), id, { id: runId, attempt }));
+    const kept = async () =>
+      (await s.t.owner`select render_check ? 'pictures' as kept from app.dashboard_draft where dashboard_id = ${id}`)[0]
+        ?.kept;
 
     const first = await saved("One", run);
     await keep(first, 390);
     await keep(first, 1280);
     // Not a JPEG in base64: its measurement is kept, not it.
     expect(await keep(first, 760, "data:text/html,<script>")).toBe(true);
-    await expect(s.tenant((tx) => takeRenderPictures(tx, asBob(), id, run))).rejects.toMatchObject({
+    await expect(s.tenant((tx) => takeRenderPictures(tx, asBob(), id, { id: run, attempt: 1 }))).rejects.toMatchObject({
       code: "not_found",
     });
     expect(await take()).toEqual([
@@ -1085,10 +1090,11 @@ describe("the render check's pictures", () => {
       { width: 390, data: jpeg },
     ]);
     expect(await take()).toEqual([]);
-    // Asked for by another run: gone, and not given.
+    // Asked for by another run, or by an attempt that lost it: not given, and left for the one they're for.
     await keep(first, 390);
     expect(await take(other)).toEqual([]);
-    expect(await take()).toEqual([]);
+    expect(await take(run, 0)).toEqual([]);
+    expect(await take()).toEqual([{ width: 390, data: jpeg }]);
     // Saved again: the picture of what was there goes with it.
     await keep(first, 390);
     const second = await saved("Two", run);
@@ -1100,6 +1106,14 @@ describe("the render check's pictures", () => {
     await status("running");
     await keep(await saved("Mine"), 390);
     expect(await take()).toEqual([]);
+    // Ended without having looked (stopped, timed out): the pictures go with the run.
+    await keep(await saved("Three", run), 390);
+    expect(await kept()).toBe(true);
+    await finalizeRun(s.deps, { orgId: s.orgId, id: run, attempt: 1 } as never, "cancelled", {
+      kind: "no_answer",
+      reason: "Stopped.",
+    });
+    expect(await kept()).toBe(false);
   });
 });
 

@@ -87,6 +87,20 @@ const BANNED_TAGS = new Set([
 /** A list's page sizes, by the name they're given; each a size the server may be asked for. */
 const PAGE_SIZES = /^(row_?|rows_?)?page_?sizes?(_?options)?$/i;
 
+/** Whether a file takes this name from the App's runtime: a name of its own, or one in a comment, isn't it. */
+export function importsFromApp(file: string, text: string, name: string): boolean {
+  return ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false).statements.some((n) => {
+    if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier)) return false;
+    const named = n.importClause?.namedBindings;
+    return (
+      n.moduleSpecifier.text === "@opendash/app" &&
+      named !== undefined &&
+      ts.isNamedImports(named) &&
+      named.elements.some((e) => (e.propertyName ?? e.name).text === name)
+    );
+  });
+}
+
 /**
  * An array of plain numbers that says nothing about the business: positions counted from 0 or 1 ([0, 1, 2] for a
  * loading state's rows), the parts of a whole in even steps ([0, 25, 50, 75, 100], [0, 0.5, 1]), or a list's page

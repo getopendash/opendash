@@ -15,7 +15,7 @@ import type { Definition } from "../dashboard/definition";
 import type { Catalog } from "../protocol";
 import { appCss, stylesProblems } from "./css";
 import { LIMITS } from "./limits";
-import { checkRules, type Finding } from "./rules";
+import { checkRules, type Finding, importsFromApp } from "./rules";
 import { idsDts, RUNTIME_DTS } from "./types";
 
 export { LIMITS, oversize } from "./limits";
@@ -299,7 +299,7 @@ export async function checkParts(input: {
   errors.push(...(bundled.ok ? [] : bundled.errors));
   errors.push(...typecheck(input.files, idsDts(input.definition, input.catalogs)));
   // Work asked of queries that declare none answers nothing: said here, before anyone meets a button that does nothing.
-  const works = Object.entries(input.files).find(([, text]) => /\buseWork\s*\(/.test(text));
+  const works = Object.entries(input.files).find(([file, text]) => importsFromApp(file, text, "useWork"));
   if (works && !Object.values(input.definition.queries).some((q) => q.work)) {
     errors.push({
       file: works[0],

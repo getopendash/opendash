@@ -85,8 +85,8 @@ declare module "@opendash/app" {
   /**
    * Work on the records of a query's answer, for pieces you draw yourself (a card, a row, a record's page): the query
    * declares "work" and has a key. const work = useWork(q), then work.of(row.id).owner, and a button's
-   * onClick={() => work.set(row.id, { ownerId: work.me, status: "Taking it" })}. Only from something the person
-   * pressed. Two queries on one dataset share the work, so a list and a record's page agree.
+   * onClick={() => work.set(row.id, { ownerId: work.me, status: "Taking it" })}. Only in the handler of something the
+   * person pressed (or after an awaited set in it), never on a timer. Two queries on one dataset share the work, so a list and a record's page agree.
    */
   export function useWork(q: { status: string; rows: readonly object[] }): {
     status: "loading" | "ok" | "error"; error: string | null;

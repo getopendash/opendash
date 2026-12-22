@@ -333,7 +333,7 @@ export interface Column {
   /** A control drawn in the cell instead of its value (a worked-in list's owner, status, note). */
   render?: (row: number) => ReactNode;
   /** Kept at the right edge while the table scrolls sideways (a row's Ask and actions). */
-  pin?: "end";
+  pin?: "end" | "wide";
   /** The row's link, for a column that has one (a tracker's issue key): pressed, the page builds and opens it. */
   linkOf?: (row: number) => { url: string; dataset: string; value: string } | null;
 }
@@ -342,6 +342,7 @@ export interface Column {
  * A sideways-scrolling table's pinned cells: shifted left by what's still to scroll, so they sit at the visible right
  * edge (sticky can't: the rows scroll on their own). `data-pinned` while something is under them.
  */
+const PIN_WIDE = 700;
 function usePinned(columns: Column[]) {
   const ref = useRef<HTMLDivElement>(null);
   const any = columns.some((c) => c.pin);
@@ -349,6 +350,7 @@ function usePinned(columns: Column[]) {
     const el = ref.current;
     if (!el || !any) return;
     const place = () => {
+      el.toggleAttribute("data-narrow", el.clientWidth < PIN_WIDE);
       const rest = Math.max(0, el.scrollWidth - el.clientWidth - el.scrollLeft);
       el.style.setProperty("--od-pin", `${-rest}px`);
       if (rest > 0) el.setAttribute("data-pinned", "");
@@ -603,7 +605,7 @@ function Rows({
         {columns.map((c, j) => (
           <span
             key={c.key}
-            className={cx("od-td", isNumeric(c) && "num", c.pin && "od-pin")}
+            className={cx("od-td", isNumeric(c) && "num", c.pin && "od-pin", c.pin === "wide" && "od-pin-wide")}
             data-od-cell=""
             data-od-col={c.label || undefined}
             title={!c.render && typeof cols[j]?.[i] === "string" ? String(cols[j]?.[i]) : undefined}
@@ -649,7 +651,10 @@ function Head({
         const dir = sort === c.key ? "asc" : sort === `-${c.key}` ? "desc" : undefined;
         const on = filtering?.active.includes(c.key);
         return (
-          <span key={c.key} className={cx("od-th-cell", isNumeric(c) && "num", c.pin && "od-pin")}>
+          <span
+            key={c.key}
+            className={cx("od-th-cell", isNumeric(c) && "num", c.pin && "od-pin", c.pin === "wide" && "od-pin-wide")}
+          >
             {c.render ? (
               // A control column (a worked-in list's) isn't the warehouse's: nothing to sort or filter by.
               <span className="od-th od-th-static">{c.label}</span>

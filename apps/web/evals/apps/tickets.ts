@@ -24,6 +24,15 @@ export const manifest: Definition = {
       select: ["id", "subject", "account", "priority", "opened", "waiting_days", "paid"],
       key: "id",
     },
+    // Another dataset whose rows have the same keys, and a page longer than one read of the work.
+    q_refunds: {
+      source: { connection: CONNECTION, dataset: "refunds" },
+      filters: {},
+      select: ["id", "subject"],
+      key: "id",
+      work: { statuses: ["Taking it"] },
+    },
+    q_long: { source, filters: {}, select: ["id", "subject"], key: "id", work: { statuses: ["Taking it"] } },
     q_waiting: { source, filters: {}, measures: { waiting: ["count"] } },
     q_week: { source, filters: {}, measures: { tickets: ["count"] }, by: ["opened:week"] },
   },
@@ -45,6 +54,7 @@ export const catalogs: Record<string, Catalog> = {
         paid: { kind: "number" },
       },
     },
+    refunds: { title: "Refunds", key: "id", columns: { id: { kind: "number" }, subject: { kind: "text" } } },
   },
 };
 
@@ -87,13 +97,14 @@ export function answer(ask: { query: string; record?: string | number }): Omit<W
       total: weeks.length,
     };
   }
-  const rows = Array.from({ length: 25 }, (_, i) => row(i)).filter(
+  const names = q === "q_refunds" || q === "q_long" ? NAMES.slice(0, 2) : NAMES;
+  const rows = Array.from({ length: q === "q_long" ? 250 : 25 }, (_, i) => row(i)).filter(
     (r) => ask.record === undefined || String(r[0]) === String(ask.record),
   );
   return {
     ...at,
     key: "id",
-    columns: NAMES.map((name, c) => ({ name, kind: KINDS[c] as "number", values: rows.map((r) => r[c] as string) })),
+    columns: names.map((name, c) => ({ name, kind: KINDS[c] as "number", values: rows.map((r) => r[c] as string) })),
     rowCount: rows.length,
     total: rows.length,
   };

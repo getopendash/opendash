@@ -822,7 +822,7 @@ export const appCheck = defineTool({
     }
     const verdict = renderVerdict(check);
     const pictures = await ctx.deps.withTenant(ctx.run.orgId, (tx) =>
-      dashboards.takeRenderPictures(tx, actor, copy.id, ctx.run.id),
+      dashboards.takeRenderPictures(tx, actor, copy.id, ctx.run),
     );
     return {
       value: pictures.length ? { ...verdict, look: LOOK } : verdict,
