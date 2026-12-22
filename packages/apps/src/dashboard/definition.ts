@@ -340,6 +340,31 @@ export function outputsOf(q: NamedQuery): string[] {
   ];
 }
 
+/**
+ * What kind of value each of a query's outputs holds, as its dataset is described: what its code is typed with. An
+ * output the dataset doesn't describe (it isn't known here) has none.
+ */
+export function outputKindsOf(q: NamedQuery, ds: CatalogDataset | undefined): Record<string, ColumnKind | undefined> {
+  const kind = (column: string | undefined) =>
+    column !== undefined && ds && Object.hasOwn(ds.columns, column) ? ds.columns[column]?.kind : undefined;
+  if (q.select) return Object.fromEntries(q.select.map((c) => [c, kind(c)]));
+  return {
+    ...Object.fromEntries(
+      (q.by ?? []).map((b) => {
+        const [col, grain] = b.split(":") as [string, string | undefined];
+        return grain ? [`${col}_${grain}`, "date" as const] : [col, kind(col)];
+      }),
+    ),
+    // The first or last of a column is what the column holds; every other measure is a number.
+    ...Object.fromEntries(
+      Object.entries(q.measures ?? {}).map(([name, m]) => [
+        name,
+        m[0] === "min" || m[0] === "max" ? kind(m[1]) : ("number" as const),
+      ]),
+    ),
+  };
+}
+
 const pathOf = (parts: PropertyKey[]) =>
   parts.reduce<string>(
     (out, p) => (typeof p === "number" ? `${out}[${p}]` : out ? `${out}.${String(p)}` : String(p)),

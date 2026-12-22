@@ -1,6 +1,7 @@
 // The types an App's code is checked against: the runtime's public API, and ids.d.ts made from the App's definition,
 // so a query or filter it doesn't have, or a column its query doesn't return, is a compile error, not an empty screen.
-import { type Definition, outputsOf } from "../dashboard/definition";
+import { type Definition, outputKindsOf, outputsOf, withOwnDatasets } from "../dashboard/definition";
+import type { Catalog, ColumnKind } from "../protocol";
 
 /**
  * The shapes the App's API is written in, and the ids its definition fills in (idsDts): a module of types only, never
@@ -9,8 +10,13 @@ import { type Definition, outputsOf } from "../dashboard/definition";
 const SHARED_DTS = `declare module "@opendash/app-runtime" {
   /** The App's own ids (made from its definition). */
   export interface Ids {}
-  /** Each query's output columns (made from its definition): a column it doesn't have is a compile error. */
+  /** Each query's row (made from its definition): a column it doesn't have is a compile error, and each has its type. */
   export interface Columns {}
+  /**
+   * A number in a row. Compare it, sort by it, add it up and put it in JSX as it is; where the data has none it is
+   * null, which counts as 0 and draws nothing. It has no methods, since null has none: write it with \`format\`.
+   */
+  export type RowNumber = number & { toFixed: never; toLocaleString: never; toString: never; toPrecision: never };
   type Of<K extends string> = Ids extends { [P in K]: infer V } ? V & string : string;
   export type QueryId = Of<"queries">;
   export type FilterId = Of<"filters">;
@@ -42,15 +48,20 @@ export const APP_DTS = `/**
  */
 declare module "@opendash/app" {
   import type { JSX } from "react";
-  import type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell, Columns } from "@opendash/app-runtime";
-  export type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell };
+  import type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell, Columns, RowNumber } from "@opendash/app-runtime";
+  export type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell, RowNumber };
+  /**
+   * A row of a query: a number column is a RowNumber; a text column is string | null; a date column is its ISO text or
+   * null ("2026-09-01T00:00:00.000Z"); a yes/no column is the text "true" or "false". The query's key is never null.
+   */
+  export type Row<Q extends QueryId> = Q extends keyof Columns ? Columns[Q] : Record<string, unknown>;
   /** A query's columns, by name. */
-  export type ColumnOf<Q extends QueryId> = Q extends keyof Columns ? Columns[Q] & string : string;
+  export type ColumnOf<Q extends QueryId> = keyof Row<Q> & string;
   /** A query's answer, its rows and cells named by its own columns. */
   export type QueryResult<Q extends QueryId> = Omit<NamedResult, "rows" | "cell" | "col"> & {
-    rows: Record<ColumnOf<Q>, unknown>[];
+    rows: Row<Q>[];
     cell(row: number, column: ColumnOf<Q>): Cell;
-    col(column: ColumnOf<Q>): ArrayLike<unknown>;
+    col<C extends ColumnOf<Q>>(column: C): ArrayLike<Row<Q>[C]>;
   };
   export type Condition = [column: string, op: "in" | "contains" | ">=" | "<=" | "<" | "is null", value?: unknown];
   /**
@@ -114,8 +125,26 @@ declare module "@opendash/app" {
 export const RUNTIME_DTS = SHARED_DTS + APP_DTS;
 const union = (ids: string[]) => (ids.length ? ids.map((i) => JSON.stringify(i)).join(" | ") : "never");
 
-/** The App's ids: its queries and filters, and each query's columns. */
-export function idsDts(d: Definition): string {
+/** A value's type in a row, by its column's kind; a column nothing describes stays unknown. */
+const typeOf = (kind: ColumnKind | undefined, key: boolean) =>
+  kind === undefined ? "unknown" : kind === "number" ? "RowNumber" : key ? "string" : "string | null";
+
+/**
+ * The App's ids: its queries and filters, and each query's row, typed by what its dataset's columns hold (`catalogs`,
+ * with the App's own datasets beside them).
+ */
+export function idsDts(d: Definition, catalogs: Record<string, Catalog> = {}): string {
+  const all = withOwnDatasets(catalogs, d.datasets);
+  const row = (q: Definition["queries"][string]) => {
+    const sets = all[q.source.connection];
+    const ds = sets && Object.hasOwn(sets, q.source.dataset) ? sets[q.source.dataset] : undefined;
+    const kinds = outputKindsOf(q, ds);
+    // A row's key is never empty: the one the query declares, or the dataset's.
+    const key = q.select ? (q.key ?? ds?.key) : undefined;
+    return outputsOf(q)
+      .map((name) => `${JSON.stringify(name)}: ${typeOf(kinds[name], name === key)}`)
+      .join("; ");
+  };
   return [
     'import "@opendash/app-runtime";',
     'declare module "@opendash/app-runtime" {',
@@ -124,7 +153,7 @@ export function idsDts(d: Definition): string {
     `    filters: ${union(Object.keys(d.filters))};`,
     "  }",
     "  interface Columns {",
-    ...Object.entries(d.queries).map(([id, q]) => `    ${JSON.stringify(id)}: ${union(outputsOf(q))};`),
+    ...Object.entries(d.queries).map(([id, q]) => `    ${JSON.stringify(id)}: { ${row(q)} };`),
     "  }",
     "}",
     "",

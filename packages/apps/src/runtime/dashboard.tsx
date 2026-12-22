@@ -1607,11 +1607,19 @@ const NOTHING_ASKED_MS = 2_000;
 
 // ---- an App: its bundle registers the page it is, and its CSS ------------------------------------------------------
 
-let app: { App: ComponentType; css: string } | null = null;
+interface Started {
+  App: ComponentType | null;
+  /** Why it never drew: its code stopped before its page was there. */
+  failed: string | null;
+}
+let started: Started = { App: null, failed: null };
 const appListeners = new Set<() => void>();
+const nowStarted = (next: Started) => {
+  started = next;
+  for (const fn of appListeners) fn();
+};
 /** The App's bundle calls this as it loads: its page, and its CSS (Tailwind for its classes, then its own). */
 export function registerApp(App: ComponentType, css: string) {
-  app = { App, css };
   let style = document.getElementById("od-app-css") as HTMLStyleElement | null;
   if (!style) {
     style = document.createElement("style");
@@ -1619,7 +1627,23 @@ export function registerApp(App: ComponentType, css: string) {
     document.head.appendChild(style);
   }
   style.textContent = css;
-  for (const fn of appListeners) fn();
+  nowStarted({ App, failed: null });
+}
+/**
+ * The App's code stopped before it registered its page (a mistake outside any component): what it threw, which its
+ * bundle hands over (the browser keeps an error in another origin's script to itself), or nothing for a bundle that
+ * doesn't. Said on the page and in the render check, where an empty page used to stay for good.
+ */
+export function appFailed(error?: unknown) {
+  if (started.App || started.failed) return;
+  let why = "its code stopped before it drew anything";
+  try {
+    const said = error instanceof Error ? error.message : error === undefined ? "" : String(error);
+    if (said.trim()) why = said.trim().slice(0, 300);
+  } catch {
+    // An error that can't be read says nothing more.
+  }
+  nowStarted({ App: null, failed: why });
 }
 const useApp = () =>
   useSyncExternalStore(
@@ -1627,15 +1651,19 @@ const useApp = () =>
       appListeners.add(fn);
       return () => appListeners.delete(fn);
     },
-    () => app,
+    () => started,
   );
 
 /** The App, once its bundle is in; until then its page waits (the bundle loads after the runtime). */
 function AppRoot() {
   const store = useStore();
-  const loaded = useApp();
-  if (!loaded) return <div className="od-app-wait" aria-busy="true" />;
-  const App = loaded.App;
+  const { App, failed } = useApp();
+  const { report } = store;
+  useEffect(() => {
+    if (failed) report("app", "error", `it didn't start: ${failed}`);
+  }, [failed, report]);
+  if (failed) return <p className="od-error">This App didn't start: {failed}</p>;
+  if (!App) return <div className="od-app-wait" aria-busy="true" />;
   return (
     <Boundary id="app" report={store.report}>
       <App />

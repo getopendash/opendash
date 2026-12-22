@@ -84,6 +84,25 @@ const BANNED_TAGS = new Set([
   "portal",
 ]);
 
+/** A list's page sizes, by the name they're given; each a size the server may be asked for. */
+const PAGE_SIZES = /^(row_?|rows_?)?page_?sizes?(_?options)?$/i;
+
+/**
+ * An array of plain numbers that says nothing about the business: positions counted from 0 or 1 ([0, 1, 2] for a
+ * loading state's rows), a scale in even steps from 0 ([0, 25, 50, 75, 100]), or a list's page sizes.
+ */
+function notData(array: ts.ArrayLiteralExpression, sf: ts.SourceFile): boolean {
+  const numbers = array.elements.map((e) => Number(e.getText(sf)));
+  const [first = 0, second = 0] = numbers;
+  const step = second - first;
+  const even = step > 0 && numbers.every((n, i) => Number.isInteger(n) && n === first + i * step);
+  if (even && (first === 0 || (first === 1 && step === 1))) return true;
+  let named: ts.Node = array.parent;
+  while (ts.isJsxExpression(named) || ts.isAsExpression(named) || ts.isSatisfiesExpression(named)) named = named.parent;
+  if (!ts.isJsxAttribute(named) && !ts.isPropertyAssignment(named) && !ts.isVariableDeclaration(named)) return false;
+  return PAGE_SIZES.test(named.name.getText(sf)) && numbers.every((n) => Number.isInteger(n) && n >= 5 && n <= 500);
+}
+
 export function checkRules(files: Map<string, string>): Finding[] {
   const out: Finding[] = [];
   for (const [file, text] of files) {
@@ -181,7 +200,7 @@ export function checkRules(files: Map<string, string>): Finding[] {
         add(
           "secure",
           n,
-          `<${n.tagName.text}> isn't available in an App.${n.tagName.text === "a" ? " Use the kit's links, which open through OpenDash." : ""}`,
+          `<${n.tagName.text}> isn't available in an App.${n.tagName.text === "a" ? " An App has no links: use a button to move between its own screens." : ""}`,
         );
       if (ts.isElementAccessExpression(n)) {
         // Through parentheses and casts: (window as any)["fe" + "tch"] is window["fe" + "tch"].
@@ -212,13 +231,14 @@ export function checkRules(files: Map<string, string>): Finding[] {
         if (
           els.length >= 3 &&
           els.every((e) => ts.isNumericLiteral(e) || (ts.isPrefixUnaryExpression(e) && ts.isNumericLiteral(e.operand)))
-        )
-          add(
-            "typed-figure",
-            n,
-            "An array of numbers is typed data. Read it with useQuery, or declare it with useAssumption.",
-          );
-        else if (
+        ) {
+          if (!notData(n, sf))
+            add(
+              "typed-figure",
+              n,
+              "An array of numbers is typed data. Read it with useQuery, or declare it with useAssumption. (Positions counted from 0 or 1, a scale in even steps from 0, and page sizes in something named pageSizes are fine.)",
+            );
+        } else if (
           els.length >= 3 &&
           els.every(
             (e) =>

@@ -46,6 +46,7 @@ export {
   NamedQuery,
   OWN_NAME,
   OwnDataset,
+  outputKindsOf,
   outputsOf,
   ownCatalogDataset,
   type Problem,

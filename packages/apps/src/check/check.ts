@@ -12,6 +12,7 @@ import { gzipSync } from "node:zlib";
 import * as esbuild from "esbuild";
 import ts from "typescript";
 import type { Definition } from "../dashboard/definition";
+import type { Catalog } from "../protocol";
 import { appCss, stylesProblems } from "./css";
 import { LIMITS } from "./limits";
 import { checkRules, type Finding } from "./rules";
@@ -175,6 +176,9 @@ async function bundle(files: PartFiles): Promise<{ ok: true; code: string } | { 
       // Each element carries the file and line it was written at, for select to edit (the runtime's jsxDEV turns that
       // into a mark on the DOM). Only the bundle: the type check and the rules read the source as written.
       jsxDev: true,
+      // Code that stops before its page is registered says why (runtime: appFailed), instead of an empty page.
+      banner: { js: "try{" },
+      footer: { js: "}catch(e){window.__OD_APP__.appFailed?.(e)}" },
       target: "es2022",
       charset: "utf8",
       plugins: [closedFs(files, css)],
@@ -278,15 +282,22 @@ function typecheck(files: PartFiles, dts: string): Problem[] {
 
 // ---- the whole check ----------------------------------------------------------------------------------------------
 
-/** Checks an App's code: its files, its bundle, its types against the App's ids, and the rules. */
-export async function checkParts(input: { files: PartFiles; definition: Definition }): Promise<CheckResult> {
+/**
+ * Checks an App's code: its files, its bundle, its types against the App's ids and its columns' kinds (from the
+ * datasets it reads, when the caller has them), and the rules.
+ */
+export async function checkParts(input: {
+  files: PartFiles;
+  definition: Definition;
+  catalogs?: Record<string, Catalog>;
+}): Promise<CheckResult> {
   const t0 = performance.now();
   const errors = fileProblems(input.files);
   if (errors.length) return { ok: false, errors, rules: [], ms: Math.round(performance.now() - t0) };
   const rules = checkRules(new Map(Object.entries(input.files)));
   const bundled = await bundle(input.files);
   errors.push(...(bundled.ok ? [] : bundled.errors));
-  errors.push(...typecheck(input.files, idsDts(input.definition)));
+  errors.push(...typecheck(input.files, idsDts(input.definition, input.catalogs)));
   const code = bundled.ok ? bundled.code : undefined;
   if (code && code.length > LIMITS.bundleBytes) {
     errors.push({
@@ -309,11 +320,20 @@ export async function checkParts(input: { files: PartFiles; definition: Definiti
   };
 }
 
-/** A check's problems as text a builder can act on, one per line, at most `max`. */
-export function describeProblems(result: CheckResult, max = 30): string {
+/**
+ * A check's problems as text a builder can act on, at most `max`: each with its file and line, and with `files`, the
+ * line itself, so it's fixed without opening the file again.
+ */
+export function describeProblems(result: CheckResult, files: PartFiles = {}, max = 30): string {
+  const line = (file: string | undefined, at: number | undefined) => {
+    const source = file && at && Object.hasOwn(files, file) ? files[file]?.split("\n")[at - 1]?.trim() : undefined;
+    return source ? `\n    ${source.slice(0, 200)}` : "";
+  };
   const lines = [
-    ...result.errors.map((e) => `${e.file ? `${e.file}${e.line ? `:${e.line}` : ""} ` : ""}${e.message}`),
-    ...result.rules.map((r) => `${r.file}:${r.line} [${r.rule}] ${r.message}`),
+    ...result.errors.map(
+      (e) => `${e.file ? `${e.file}${e.line ? `:${e.line}` : ""} ` : ""}${e.message}${line(e.file, e.line)}`,
+    ),
+    ...result.rules.map((r) => `${r.file}:${r.line} [${r.rule}] ${r.message}${line(r.file, r.line)}`),
   ];
   return lines.slice(0, max).join("\n") + (lines.length > max ? `\n… and ${lines.length - max} more.` : "");
 }

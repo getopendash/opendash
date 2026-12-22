@@ -423,6 +423,7 @@ select {
   margin: 0;
   padding: 10px 12px;
   color: var(--danger);
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
   * {

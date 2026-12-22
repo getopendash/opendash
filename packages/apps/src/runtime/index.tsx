@@ -24,6 +24,7 @@ import {
   AppSearch,
   AppSelect,
   AppTabs,
+  appFailed,
   currentSpeed,
   currentStates,
   Dashboard,
@@ -66,6 +67,8 @@ const draw = (d: DrawDashboard) => {
   );
   mark("drawn");
 };
+/** An App that has said nothing of any query by now reads none: it's measured as it is. */
+const NO_QUERIES_MS = 2_500;
 /**
  * The render check: once the drawn revision's answers have settled (none loading, for a moment) or twelve seconds
  * pass, what's wrong at this width goes to the page.
@@ -73,14 +76,19 @@ const draw = (d: DrawDashboard) => {
 async function runProbe() {
   const started = Date.now();
   let quiet = 0;
+  // What the pieces of the App drawn here said; an earlier revision's say nothing of it.
+  const said = () => (currentStates().revision === drawn ? currentStates().states : {});
   for (;;) {
-    const { states } = currentStates();
+    const states = said();
     const loading = Object.values(states).some((s) => s.state === "loading");
-    quiet = !loading && Object.keys(states).length ? quiet + 1 : 0;
+    const heard = Object.keys(states).length > 0 || Date.now() - started > NO_QUERIES_MS;
+    quiet = !loading && heard ? quiet + 1 : 0;
     if (quiet >= 3 || Date.now() - started > 12_000) break;
     await new Promise((r) => setTimeout(r, 300));
   }
-  const { revision, states } = currentStates();
+  const states = said();
+  // The one drawn here, whatever its pieces said: an App that reads nothing has said nothing.
+  const revision = drawn ?? "";
   const root = document.getElementById("root");
   // What's wrong with how it looks at this width, then with how fast its numbers come (the same at every width).
   const findings = root ? [...probe(root, states, window.innerWidth), ...speedFindings(currentSpeed())] : [];
@@ -127,6 +135,9 @@ window.addEventListener("resize", () => picker.reflow(), { passive: true });
 
 document.addEventListener("DOMContentLoaded", () => {
   loaded = true;
+  // Both scripts have run by now. With the App's own there and no page registered, it didn't start (a bundle built
+  // before it could say why itself).
+  if (document.scripts.length > 1) appFailed();
   if (waiting) draw(waiting);
   waiting = null;
   mark("loaded");
@@ -159,6 +170,7 @@ const appRuntime = {
   // it was written. Bundles built before keep `jsxRuntime`.
   jsxDevRuntime: { jsxDEV, Fragment: DevFragment },
   registerApp,
+  appFailed,
   useQuery,
   useFilter,
   useRecord,

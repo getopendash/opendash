@@ -91,9 +91,20 @@ export function stylesProblems(css: string): string[] {
   const out: string[] = [];
   if (css.length > STYLES_CHARS) out.push(`styles.css is at most ${STYLES_CHARS} characters.`);
   if (/@import\b/i.test(css)) out.push("styles.css imports nothing: write the rules here, or use Tailwind classes.");
-  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi)) {
-    if (!m[2]?.trim().toLowerCase().startsWith("data:"))
-      out.push(`styles.css loads nothing from outside: url(${m[2]}) won't load in the App.`);
+  for (const m of css.matchAll(/url\(/gi)) {
+    const rest = css.slice((m.index ?? 0) + m[0].length);
+    // As the browser reads it: quoted, or bare up to the bracket.
+    const [, double, single, bare] = /^\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]*))\s*\)/.exec(rest) ?? [];
+    const target = double ?? single ?? bare;
+    if (target === undefined) {
+      out.push(
+        `styles.css: url(${rest.slice(0, 40)}… can't be read: put its address in quotes, with no quotes inside.`,
+      );
+      continue;
+    }
+    // A drawing's own gradient, filter or clip path (`url(#fade)`) is in the page already: nothing loads.
+    if (/^#[A-Za-z][\w-]*$/.test(target) || /^data:/i.test(target)) continue;
+    out.push(`styles.css loads nothing from outside: url(${target.slice(0, 120)}) won't load in the App.`);
   }
   return out;
 }

@@ -54,6 +54,49 @@ describe("an App's check", () => {
     expect(stylesProblems(".a { background: url(data:image/png;base64,AAA) }")).toEqual([]);
   });
 
+  it("lets a stylesheet use a drawing on its own page, and nothing that only looks like one", () => {
+    for (const ok of [
+      ".a { fill: url(#fade); mask: url('#cut-out') }",
+      '.a { filter: url( "#soft" ) }',
+      `.a { background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>") }`,
+    ])
+      expect(stylesProblems(ok)).toEqual([]);
+    for (const no of [
+      ".a { fill: url(#fade); background: url(https://x.test/i.png) }",
+      ".a { background: url(https://x.test/#fade) }",
+      ".a { background: url('//x.test/i.png#fade') }",
+      ".a { background: url(#fade/../../i.png) }",
+      ".a { background: url(#\\2f x) }",
+      ".a { background: url(\\68ttps://x.test) }",
+      '.a { background: url("https://x.test/a\'b") }',
+      ".a { background: url(/app-frame/r/x/runtime.js) }",
+      ".a { background: url() }",
+    ])
+      expect(stylesProblems(no), no).toHaveLength(1);
+  });
+
+  it("has an App that stops before its page is there say why, and one that starts say nothing", async () => {
+    const run = async (top: string) => {
+      const source = `${top}\nexport default function App() { return <main>Hello</main>; }`;
+      const r = await checkParts({ files: { "/App.tsx": source }, definition: definition() });
+      expect(r.errors).toEqual([]);
+      const said: string[] = [];
+      const window = {
+        __OD_APP__: {
+          registerApp: () => said.push("started"),
+          appFailed: (e: Error) => said.push(e.message),
+          jsxDevRuntime: {},
+        },
+      };
+      new Function("window", r.bundle ?? "")(window);
+      return said;
+    };
+    expect(await run("")).toEqual(["started"]);
+    expect(await run('const names = new Map<string, string>(); names.get("a")!.trim();')).toEqual([
+      expect.stringMatching(/undefined/),
+    ]);
+  });
+
   it("takes the App's own colours: in a class, a style, a drawing, and over the theme's variables", async () => {
     const r = await checkParts({
       files: {
