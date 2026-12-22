@@ -709,6 +709,33 @@ describe("the analyst builds dashboards", () => {
     expect(await outcomeOf(built.runId)).toMatchObject({ kind: "answer", status: "answered" });
   });
 
+  it("is told so after a hand-off too: what it started counts for the whole run", async () => {
+    const thread = (await ask("A stool App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Stool" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    // The worker shuts down once the App is started: the next attempt goes on from there.
+    const drain = new AbortController();
+    const { model: first } = scripted([
+      () => {
+        drain.abort();
+        return step(call("dashboard_start", {}));
+      },
+    ]);
+    const options = { workerId: "test", drain: drain.signal };
+    expect(await runAttempt(deps(first), { orgId: s.orgId, runId: built.runId }, options, analyst)).toEqual({
+      status: "handed_off",
+    });
+    const { model, prompts } = scripted([
+      step({ type: "text", text: "Now I'll write the manifest." }),
+      answered("Not built yet."),
+    ]);
+    await run(model, built.runId);
+    expect(JSON.stringify(prompts[1])).toContain("go on building it now");
+    expect(JSON.stringify(prompts[1])).not.toContain("needs to end now");
+  });
+
   it("keeps an App's work when its save fails, so the next save sends only the fix", async () => {
     const thread = (await ask("A desk App for accounts")).threadId;
     const planned = await ask("Plan it", { threadId: thread });

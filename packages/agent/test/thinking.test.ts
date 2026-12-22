@@ -2,7 +2,7 @@
 // left out once that reads differently, with every block after it. And a message made as the ledger gives it back.
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
-import { asJsonb } from "../src/harness/messages";
+import { asJsonb, asRecorded } from "../src/harness/messages";
 import { fingerprinted, holding, startOf } from "../src/harness/thinking";
 
 const START = startOf([{ content: "You are the analyst." }], [{ name: "sql_query", description: "Runs a query." }]);
@@ -48,6 +48,22 @@ describe("Claude's thinking", () => {
     expect(holding(parts, START).left).toBe(0);
   });
 
+  it("goes whole: the copy OpenRouter keeps beside a call goes with it, and stays while it holds", () => {
+    const details = {
+      openrouter: { reasoning_details: [{ type: "reasoning.text", signature: "signed z" }], usage: 1 },
+    };
+    const turn = [
+      { type: "reasoning" as const, text: "z", providerOptions: details },
+      { type: "tool-call" as const, toolCallId: "c", toolName: "t", input: {}, providerOptions: details },
+    ];
+    const said = { role: "assistant", content: fingerprinted(turn, holding([user("One?")], START).at) } as ModelMessage;
+    expect(JSON.stringify(holding([user("One?"), said], START).messages)).toContain("signed z");
+    const held = holding([user("Another?"), said], START);
+    expect(held.left).toBe(1);
+    expect(JSON.stringify(held.messages)).not.toContain("signed z");
+    expect(JSON.stringify(held.messages)).toContain('"usage":1');
+  });
+
   it("goes from where something changed on, never from the middle, and what was said stays", () => {
     const changed = talk.map((m, i) => (i === 2 ? user("Two, but different?") : m));
     const held = holding(changed, START);
@@ -85,6 +101,12 @@ describe("Claude's thinking", () => {
 });
 
 describe("a value as the ledger gives it back", () => {
+  it("is a message without the SDK's own notes on it, which would count toward the window here and not there", () => {
+    const text = { type: "text", text: "Said." };
+    const live = { role: "assistant", content: [{ type: "custom", kind: "anthropic.message_start" }, text] };
+    expect(asRecorded([live as unknown as ModelMessage], new Map())).toEqual([{ role: "assistant", content: [text] }]);
+  });
+
   it("has its keys in jsonb's order at every depth, the shorter first, then byte by byte", () => {
     const value = { title: "x", b: 1, a: [{ zeta: 1, eta: 2 }], é: 1, zz: null, gone: undefined, text: "a\u0000b" };
     expect(JSON.stringify(asJsonb(value))).toBe(

@@ -91,6 +91,14 @@ export function fingerprinted<P extends object>(content: P[], before: string): P
   });
 }
 
+/** A part without the copy of the turn's thinking OpenRouter keeps beside each call: it goes when the thinking does. */
+function withoutCopy(p: Part): Part {
+  const own = p.providerOptions?.openrouter as Record<string, unknown> | undefined;
+  if (!own || !("reasoning_details" in own)) return p;
+  const { reasoning_details: _copy, ...openrouter } = own;
+  return { ...p, providerOptions: { ...p.providerOptions, openrouter } };
+}
+
 /**
  * The messages with only the thinking that still holds where it is, how many blocks were left out, and the fingerprint
  * of all of it: what the model's next turn comes after.
@@ -119,7 +127,7 @@ export function holding(
     }
     // A turn that was only thinking has nothing left to say.
     if (dropped && !content.length) at = before;
-    else kept.push(dropped ? ({ ...m, content } as ModelMessage) : m);
+    else kept.push(dropped ? ({ ...m, content: content.map(withoutCopy) } as ModelMessage) : m);
   }
   return { messages: kept, left, at };
 }

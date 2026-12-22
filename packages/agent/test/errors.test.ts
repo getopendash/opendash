@@ -2,14 +2,16 @@
 // run at once, a prompt too long is folded and sent once more, a busy provider is the job's to retry); a response cut
 // off at its output limit runs none of its calls; a call failing again unchanged is called out; an exception a tool
 // didn't expect reaches the model as "it failed", never its message; and malformed calls in a row wrap the run up.
-import type { LanguageModelV4Content } from "@ai-sdk/provider";
-import { getRun, runEvents, submitQuestion } from "@opendash/core";
+import type { LanguageModelV4Content, LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import { getRun, runEvents, submitQuestion, traceRun, traceTotals } from "@opendash/core";
 import { type LearnedSource, learnedSource } from "@opendash/core/testing";
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { type AgentDeps, type AgentTool, analyst, defineAgent, runAttempt } from "../src";
+import type { AttemptScope } from "../src/harness/attempt";
+import { onCallEnd } from "../src/harness/commit";
 import { MODEL_REFUSED } from "../src/harness/model-errors";
 import { CUT_SHORT, UNEXPECTED } from "../src/harness/tool-runner";
 import { call, scripted, step, usage } from "./helpers/scripted";
@@ -203,6 +205,64 @@ describe("a call cut while the model was writing", () => {
     expect(run?.usage).toMatchObject({ modelCalls: 1, estimatedCalls: 1, outputTokens: 1000 });
     expect(run?.usage.inputTokens).toBeGreaterThan(1000);
     expect(run?.usage.costUsd).toBeGreaterThan(0);
+    // No message holds it, and the run's trace still counts it.
+    const trace = await s.tenant((tx) => traceRun(tx, q.runId));
+    expect(trace?.steps).toEqual([]);
+    expect(trace && traceTotals(trace)).toMatchObject({ modelCalls: 1, outputTokens: 1000 });
+    expect(trace && traceTotals(trace).costUsd).toBeCloseTo(run?.usage.costUsd ?? 0, 6);
+  });
+
+  it("is counted when its stream breaks off and ends like a whole one, saying nothing of what it used", async () => {
+    const q = await ask("How did MRR change last month?");
+    const { model: rest } = scripted([clarifies()]);
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        calls += 1;
+        if (calls > 1) return rest.doStream(options);
+        const nothing = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
+        return {
+          stream: ReadableStream.from<LanguageModelV4StreamPart>([
+            { type: "stream-start", warnings: [] },
+            { type: "tool-input-start", id: "t", toolName: "sql_query" },
+            ...Array.from({ length: 80 }, () => ({
+              type: "tool-input-delta" as const,
+              id: "t",
+              delta: "y".repeat(50),
+            })),
+            {
+              type: "finish",
+              finishReason: { unified: "error", raw: "interrupted" },
+              usage: {
+                inputTokens: nothing,
+                outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+              },
+            },
+          ]),
+        };
+      },
+    });
+    await s.t.owner`update app.run set model = 'claude-haiku-5-5' where id = ${q.runId}`;
+    await runAttempt(deps(model), { orgId: s.orgId, runId: q.runId }, { workerId: "test" });
+    const [run] = await s.t.owner<{ usage: Record<string, number> }[]>`select usage from app.run where id = ${q.runId}`;
+    expect(run?.usage.estimatedCalls).toBe(1);
+    expect(run?.usage.outputTokens).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("is never counted as cut once it ended: its save is waited for, whatever stops the run meanwhile", async () => {
+    let out = () => {};
+    const going = new Promise<void>((resolve) => {
+      out = resolve;
+    });
+    const scope = { steps: 0, ended: 0, inflight: new Set(), ctl: new AbortController() } as unknown as AttemptScope;
+    const end = onCallEnd(scope, {} as never, { endCall: () => going } as never);
+    // What it streamed is still going out: the run's time could end here.
+    const saving = end({ content: [], usage: {} } as never).catch(() => {});
+    expect(scope).toMatchObject({ ended: 1, steps: 1 });
+    expect(scope.inflight.size).toBe(1);
+    out();
+    await saving;
+    expect(scope.inflight.size).toBe(0);
   });
 
   it("a call refused before it wrote anything costs nothing", async () => {

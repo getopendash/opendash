@@ -4,7 +4,7 @@
  * thrown here), its cost counts toward the agent's budget, and a call the SDK couldn't parse is recorded with its
  * error so the transcript is whole.
  */
-import { commitAssistantMessage, costOf, finishToolCall, startToolCall } from "@opendash/core";
+import { commitAssistantMessage, costOf, finishToolCall, type ModelUsage, startToolCall } from "@opendash/core";
 import type { LanguageModelCallEndEvent } from "ai";
 import type { Route } from "../providers/build";
 import type { AttemptScope } from "./attempt";
@@ -34,7 +34,8 @@ function assistantContent(parts: readonly ContentPart[], route: Route) {
         type: "tool-call",
         toolCallId: p.toolCallId,
         toolName: p.toolName,
-        input: p.input ?? {},
+        // What couldn't be read as an object is sent as an empty one, as the SDK does within the pass.
+        input: p.invalid && typeof p.input !== "object" ? {} : (p.input ?? {}),
         ...providerOptions,
       });
     }
@@ -72,20 +73,39 @@ export function cacheMissOf(
 const CUT_CHARS_PER_TOKEN = 4;
 
 /**
- * A call cut while the model was still writing: the provider bills it and its usage never arrives, so what it cost is
- * estimated (what it sent, the part the last call left in the cache read back, and what it had written) and counted
- * like any other, marked as an estimate. Never stops the run from ending.
+ * A call whose usage never arrived, though the provider bills it: what it sent, the part the last call left in the
+ * cache read back, and what it had written.
  */
-export async function commitCutCall(scope: AttemptScope, resolved: ResolvedModel, writtenChars: number): Promise<void> {
+function estimate(scope: AttemptScope) {
   const sent = Math.round((scope.sent * CHARS_PER_TOKEN) / CUT_CHARS_PER_TOKEN);
   const read = Math.min(scope.lastCache?.tokens ?? 0, sent);
-  const usage = {
+  return {
     inputTokens: sent,
+    noCacheTokens: 0,
     cachedInputTokens: read,
     cacheWriteTokens: sent - read,
-    outputTokens: Math.ceil(writtenChars / CUT_CHARS_PER_TOKEN),
+    outputTokens: Math.ceil(scope.written / CUT_CHARS_PER_TOKEN),
     estimated: true,
   };
+}
+
+/** What a call cost, for an agent's dollar budget (priced models; another's calls count nothing). */
+const spent = (model: string, u: ModelUsage): number =>
+  costOf(model, {
+    noCacheTokens:
+      u.noCacheTokens ?? Math.max(0, (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) - (u.cacheWriteTokens ?? 0)),
+    cacheReadTokens: u.cachedInputTokens ?? 0,
+    cacheWriteTokens: u.cacheWriteTokens ?? 0,
+    outputTokens: u.outputTokens ?? 0,
+  }) ?? 0;
+
+/**
+ * A call cut while the model was still writing: its cost is estimated and it counts like any other, toward the run's
+ * steps too. Never stops the run from ending.
+ */
+export async function commitCutCall(scope: AttemptScope, resolved: ResolvedModel): Promise<void> {
+  const usage = estimate(scope);
+  scope.steps += 1;
   try {
     await commitAssistantMessage(scope.deps, scope.run, {
       content: [],
@@ -96,13 +116,7 @@ export async function commitCutCall(scope: AttemptScope, resolved: ResolvedModel
       provider: resolved.provider,
       keySource: resolved.keySource,
     });
-    scope.state.costUsd +=
-      costOf(scope.run.model, {
-        noCacheTokens: 0,
-        cacheReadTokens: read,
-        cacheWriteTokens: sent - read,
-        outputTokens: usage.outputTokens,
-      }) ?? 0;
+    scope.state.costUsd += spent(scope.run.model, usage);
   } catch (error) {
     scope.log("a cut call's cost wasn't recorded", { runId: scope.run.id, error: (error as Error)?.name ?? "error" });
   }
@@ -110,46 +124,42 @@ export async function commitCutCall(scope: AttemptScope, resolved: ResolvedModel
 
 export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: RunDeltas | null) {
   const { deps, run, state } = scope;
-  return async (ev: LanguageModelCallEndEvent) => {
+  const commit = async (ev: LanguageModelCallEndEvent) => {
     try {
-      // What this call streamed goes out before its message is committed; its tail is dropped.
-      await deltas?.endCall();
+      // Ended from here on, whatever stops the run while it's saved: it's never estimated as cut as well.
       scope.steps += 1;
       scope.ended += 1;
+      // What this call streamed goes out before its message is committed; its tail is dropped.
+      await deltas?.endCall();
       const text = ev.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
-      const miss = cacheMissOf(scope, ev);
+      // A stream that broke off can end like a whole one, and says nothing of what it used.
+      const unsaid = ev.usage.inputTokens === undefined && ev.usage.outputTokens === undefined;
+      const miss = unsaid ? null : cacheMissOf(scope, ev);
+      const usage: ModelUsage = unsaid
+        ? estimate(scope)
+        : {
+            inputTokens: ev.usage.inputTokens ?? 0,
+            outputTokens: ev.usage.outputTokens ?? 0,
+            reasoningTokens: ev.usage.outputTokenDetails?.reasoningTokens ?? 0,
+            cachedInputTokens: ev.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+            cacheWriteTokens: ev.usage.inputTokenDetails?.cacheWriteTokens ?? 0,
+            ...(ev.usage.inputTokenDetails?.noCacheTokens !== undefined
+              ? { noCacheTokens: ev.usage.inputTokenDetails.noCacheTokens }
+              : {}),
+            ...(miss ? { cacheMiss: miss } : {}),
+          };
       const reasoning = ev.content.flatMap((p) => (p.type === "reasoning" ? [p.text] : [])).join("\n");
       const messageId = await commitAssistantMessage(deps, run, {
         // Its thinking, with what it came after: it's sent again only while that reads the same.
         content: fingerprinted(assistantContent(ev.content, resolved.route), scope.sentAt),
         text,
         reasoning,
-        usage: {
-          inputTokens: ev.usage.inputTokens ?? 0,
-          outputTokens: ev.usage.outputTokens ?? 0,
-          reasoningTokens: ev.usage.outputTokenDetails?.reasoningTokens ?? 0,
-          cachedInputTokens: ev.usage.inputTokenDetails?.cacheReadTokens ?? 0,
-          cacheWriteTokens: ev.usage.inputTokenDetails?.cacheWriteTokens ?? 0,
-          ...(ev.usage.inputTokenDetails?.noCacheTokens !== undefined
-            ? { noCacheTokens: ev.usage.inputTokenDetails.noCacheTokens }
-            : {}),
-          ...(miss ? { cacheMiss: miss } : {}),
-        },
+        usage,
         finishReason: ev.finishReason,
         provider: resolved.provider,
         keySource: resolved.keySource,
       });
-      // What this call cost, for an agent's dollar budget (priced models; another's calls count nothing).
-      const read = ev.usage.inputTokenDetails?.cacheReadTokens ?? 0;
-      const written = ev.usage.inputTokenDetails?.cacheWriteTokens ?? 0;
-      state.costUsd +=
-        costOf(run.model, {
-          noCacheTokens:
-            ev.usage.inputTokenDetails?.noCacheTokens ?? Math.max(0, (ev.usage.inputTokens ?? 0) - read - written),
-          cacheReadTokens: read,
-          cacheWriteTokens: written,
-          outputTokens: ev.usage.outputTokens ?? 0,
-        }) ?? 0;
+      state.costUsd += spent(run.model, usage);
       const calls = ev.content.filter((p) => p.type === "tool-call");
       // A response cut off at its output limit: its calls' input may be cut short and still parse, so none runs.
       if (ev.finishReason === "length" && calls.length) {
@@ -188,5 +198,13 @@ export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: 
       scope.ctl.abort(error);
       throw error;
     }
+  };
+  // Waited for like a tool still running, when the stream ends first (an abort): then the run ends.
+  return (ev: LanguageModelCallEndEvent): Promise<void> => {
+    const saving = commit(ev);
+    scope.inflight.add(saving);
+    const done = () => scope.inflight.delete(saving);
+    saving.then(done, done);
+    return saving;
   };
 }

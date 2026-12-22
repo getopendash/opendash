@@ -40,11 +40,15 @@ export function asJsonb(value: unknown): unknown {
   return sorted(JSON.parse(plain));
 }
 
-/** The messages as the ledger has them: each call that never ran answered as recorded, every value in its order. */
+/**
+ * The messages as the ledger has them: each call that never ran answered as recorded, every value in its order, without
+ * the SDK's own notes on a response (its id, its usage), which would count toward the window here and not there.
+ */
 export function asRecorded(messages: ModelMessage[], recorded: ReadonlyMap<string, string>): ModelMessage[] {
   return messages.map((m) => {
     if ((m.role !== "tool" && m.role !== "assistant") || typeof m.content === "string") return m;
-    const content = (m.content as Part[]).map((p) => {
+    const parts = (m.content as Part[]).filter((p) => p.type !== "custom");
+    const content = parts.map((p) => {
       if (p.type === "tool-call") return { ...p, input: asJsonb(p.input ?? {}) };
       if (p.type !== "tool-result") return p;
       const said = p.toolCallId ? recorded.get(p.toolCallId) : undefined;

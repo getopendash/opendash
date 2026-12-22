@@ -206,7 +206,7 @@ async function attempt(
     if (earlier) return await finish("succeeded", earlier, "finished");
 
     // What the run has used, across its attempts: its budget and its clock go on from there.
-    const { deltas: streamed, workedMs, failedAttempts, modelCalls, nudged, ...state } = await runSpent(deps, run);
+    const { deltas: streamed, workedMs, failedAttempts, modelCalls, nudged, ran, ...state } = await runSpent(deps, run);
     const general = limitsFor(agent, run.model, undefined, options.limits);
     if (failedAttempts >= general.attemptFailures) {
       return await finish(
@@ -306,9 +306,10 @@ async function attempt(
       malformed: 0,
       steps: modelCalls,
       nudgedAt: nudged ? modelCalls : null,
-      ran: new Set(),
+      ran: new Set(ran),
       sent: 0,
       ended: 0,
+      written: 0,
       started,
       log,
       bound: catalogModel(run.model)?.maker === "anthropic",
@@ -465,8 +466,8 @@ async function attempt(
       let again = false;
       // How many calls this pass has seen begin, and what the one under way has written: a call cut midway.
       scope.ended = 0;
+      scope.written = 0;
       let begun = 0;
-      let written = 0;
       try {
         const result = await loop.stream({ messages, abortSignal: signal });
         for await (const part of result.fullStream) {
@@ -476,9 +477,9 @@ async function attempt(
             throw ctl.signal.reason ?? options.signal?.reason ?? new StreamAborted(part.reason);
           if (part.type === "start-step") {
             begun += 1;
-            written = 0;
-          } else if (part.type === "reasoning-delta" || part.type === "text-delta") written += part.text.length;
-          else if (part.type === "tool-input-delta") written += part.delta.length;
+            scope.written = 0;
+          } else if (part.type === "reasoning-delta" || part.type === "text-delta") scope.written += part.text.length;
+          else if (part.type === "tool-input-delta") scope.written += part.delta.length;
           deltas?.part(part as StreamPart);
         }
       } catch (error) {
@@ -488,7 +489,7 @@ async function attempt(
         const why = ctl.signal.aborted ? ctl.signal.reason : null;
         if (why instanceof FenceLost) return null;
         // A call cut while it was writing (a Stop, its time, a stream that broke) is billed and never says for what.
-        if (begun > scope.ended && written > 0) await commitCutCall(scope, resolved, written);
+        if (begun > scope.ended && scope.written > 0) await commitCutCall(scope, resolved);
         if (why instanceof RunStopped) {
           return await finish("cancelled", { kind: "no_answer", reason: "Stopped." }, "stopped");
         }

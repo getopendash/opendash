@@ -543,6 +543,8 @@ export async function runSpent(
   modelCalls: number;
   /** Whether it was already nudged to finish (a nudge, not a report, is in its transcript): only a few steps are left. */
   nudged: boolean;
+  /** The tools that ran. */
+  ran: string[];
 }> {
   return deps.withTenant(run.orgId, async (tx) => {
     const [row] = await tx.execute<{
@@ -553,6 +555,7 @@ export async function runSpent(
       deltas: number;
       model_calls: number;
       nudged: boolean;
+      ran: string[];
     }>(sql`
       -- Its children's spend is its own too: a parent's dollars cover what it started.
       select coalesce((r.usage->>'costUsd')::float8, 0) + coalesce((select sum((k.usage->>'costUsd')::float8)
@@ -562,6 +565,8 @@ export async function runSpent(
           where n.org_id = r.org_id and n.run_id = r.id and n.role = 'system_note' and n.kind <> 'report') as nudged,
         (select count(*)::int from app.tool_call c
           where c.org_id = r.org_id and c.run_id = r.id and c.status in ('succeeded', 'failed')) as tool_calls,
+        array(select distinct c.tool from app.tool_call c
+          where c.org_id = r.org_id and c.run_id = r.id and c.status = 'succeeded') as ran,
         (select count(*)::int from app.run_event e
           where e.org_id = r.org_id and e.run_id = r.id and e.type = 'delta') as deltas,
         (count(q.id) filter (where q.mode = 'execute' and c.tool in ('sql_query', 'metric_query')))::int as queries,
@@ -589,6 +594,7 @@ export async function runSpent(
       failedAttempts: attempts.filter((a) => a.reason !== "shutdown").length,
       modelCalls: row?.model_calls ?? 0,
       nudged: row?.nudged ?? false,
+      ran: row?.ran ?? [],
     };
   });
 }

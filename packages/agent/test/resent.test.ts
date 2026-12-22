@@ -124,6 +124,16 @@ describe("a follow-up", () => {
     startsWith(second.sent[1], second.sent[0]);
   });
 
+  it("does so after a call whose input was no object at all", async () => {
+    const q1 = await ask("How many accounts are there?");
+    const first = await answer(q1.runId, [{ call: ["sql_query", 42] }, looked, said("A few hundred.")]);
+    expect(first).toMatchObject({ status: "succeeded", refusals: [] });
+    const q2 = await ask("And last year?", { threadId: q1.threadId });
+    const second = await answer(q2.runId, [said("Fewer.")]);
+    expect(second).toMatchObject({ status: "succeeded", refusals: [] });
+    startsWith(second.sent[0], first.sent.at(-1));
+  });
+
   it("does so with an App attached that was changed since: it's told as it was, then as it is", async () => {
     const attachments = [{ kind: "dashboard" as const, id: dashboardId }];
     const q1 = await ask("What does this show?", { attachments });
