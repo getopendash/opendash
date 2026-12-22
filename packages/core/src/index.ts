@@ -678,6 +678,14 @@ export {
   type DashboardAsk,
 } from "./semantic/limits";
 export {
+  type DatasetMap,
+  type DatasetMapJoin,
+  type DatasetMapNode,
+  datasetMap,
+  reachOf,
+  sourceDatasetMap,
+} from "./semantic/map";
+export {
   approveProposal,
   type Draft,
   type DraftInput,
@@ -771,6 +779,7 @@ export {
   settle as settleConnectionTest,
   type TestStatus,
 } from "./sources/connections";
+export { type CoverageState, type CoverageTable, type TableCoverage, tableCoverage } from "./sources/coverage";
 export { HISTORY_LIMIT, type HistoryResult, mineHistory, tablePatterns } from "./sources/history";
 export {
   chooseLearnedTables,
@@ -789,6 +798,7 @@ export {
   setSourceLimits,
 } from "./sources/limits";
 export {
+  keyTables,
   READINESS_METRICS,
   READINESS_QUERIES,
   READINESS_TABLES,

@@ -32,8 +32,8 @@ import { CATALOG, type CatalogModel } from "../src/ai/catalog";
 import { type LearnedSource, learnedSource } from "./helpers/learned-source";
 
 let s: LearnedSource;
-// A second provider's mechanics are tested on OpenAI, whose models OpenDash hasn't measured yet (so none can be
-// offered): from the moment it's measured (below), GPT-6.1 Sol stands in for one it has. Put back at the end.
+// A second provider's mechanics are tested on OpenAI, whose models OpenDash hasn't measured yet (so none starts
+// ticked): from the moment it's measured (below), GPT-6.1 Sol stands in for one it has. Put back at the end.
 const sol = CATALOG.find((m) => m.id === "gpt-6.1-sol") as { measured: CatalogModel["measured"] };
 const solMeasured = (on: boolean) => {
   sol.measured = on ? { set: "golden", passed: 20, total: 21, on: "2026-10-25" } : null;
@@ -86,6 +86,8 @@ describe("OpenDash, the deployment's own", () => {
       ["claude-opus-5-5", true],
       ["claude-haiku-5-5", true],
       ["claude-fable-5-1", true],
+      // Not measured: listed, and ticked only by an admin.
+      ["claude-fable-5-2", false],
     ]);
     expect(v.default).toEqual({ model: "claude-sonnet-5-5", provider: "opendash", reasoning: "high" });
     expect(v.providers.filter((p) => p.state === "not_set_up").map((p) => p.kind)).toEqual([
@@ -253,19 +255,15 @@ describe("a workspace's own provider", () => {
     await testProvider(s.deps, job, listed);
     // The worker opened the credentials it sealed, whole.
     expect(seen).toEqual([{ apiKey: KEY }]);
-    // Not measured, so not ticked to begin with; GPT-6 Luna isn't on its list.
+    // Not measured, so not ticked to begin with; the other OpenAI models aren't on its list.
     expect(await s.tenant((tx) => providerTest(tx, s.orgId, testId))).toMatchObject({
       state: "ok",
-      models: [{ id: "gpt-6.1-sol", picked: false }],
-      missing: ["GPT-6 Luna"],
+      models: [{ id: "gpt-6.1-sol", picked: false, measured: null }],
+      missing: ["GPT-6.2 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna"],
     });
     expect(
       await problem(s.tenant((tx) => saveProvider(tx, ctx(), { kind: "openai", testId, picked: ["gpt-6-luna"] }))),
     ).toBe("invalid: OpenAI doesn't offer GPT-6 Luna.");
-    // Unmeasured, it can't be offered; once OpenDash has measured it, it can.
-    expect(
-      await problem(s.tenant((tx) => saveProvider(tx, ctx(), { kind: "openai", testId, picked: ["gpt-6.1-sol"] }))),
-    ).toBe("invalid: GPT-6.1 Sol isn't measured yet: it can be offered once OpenDash has measured it.");
     solMeasured(true);
     expect(await problem(s.tenant((tx) => saveProvider(tx, ctx(), { kind: "anthropic", testId, picked: [] })))).toBe(
       "not_found: That test doesn't exist.",
@@ -276,7 +274,11 @@ describe("a workspace's own provider", () => {
       "not_found: That test doesn't exist.",
     );
     const openai = (await view(ALL)).providers.find((p) => p.kind === "openai");
-    expect(openai).toMatchObject({ state: "working", shown: { key: "…QRST" }, missing: ["GPT-6 Luna"] });
+    expect(openai).toMatchObject({
+      state: "working",
+      shown: { key: "…QRST" },
+      missing: ["GPT-6.2 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna"],
+    });
     expect(JSON.stringify(await view(ALL))).not.toContain("0123456789");
     expect(await offered(ALL)).toEqual([
       ["opendash", ["claude-sonnet-5-5", "claude-haiku-5-5"]],
@@ -398,40 +400,36 @@ describe("a workspace's own provider", () => {
       async () => ({ ok: true, available: { "gpt-6.1-sol": "gpt-6.1-sol", "gpt-6-luna": "gpt-6-luna" } }),
     );
     expect(await row("openai")).toMatchObject({ status: "ok", secret_id: before });
-    // GPT-6 Luna isn't measured: listed, never ticked, and can't be offered.
-    expect(
-      await problem(
-        s.tenant((tx) => saveProvider(tx, ctx(), { kind: "openai", testId, picked: ["gpt-6.1-sol", "gpt-6-luna"] })),
-      ),
-    ).toBe("invalid: GPT-6 Luna isn't measured yet: it can be offered once OpenDash has measured it.");
     await s.tenant((tx) => saveProvider(tx, ctx(), { kind: "openai", testId, picked: ["gpt-6.1-sol"] }));
     expect(await count(before)).toBe(0);
     expect(await row("openai")).toMatchObject({ status: "ok", secret_id: t?.secret_id });
     // OpenAI offering another model than the default's: everyone starts on that one, on OpenAI, as background work
-    // does; it never moves to the same model elsewhere. (GPT-6 Luna stands in for a measured one here too.)
-    const luna = CATALOG.find((m) => m.id === "gpt-6-luna") as { measured: CatalogModel["measured"] };
-    luna.measured = sol.measured;
+    // does; it never moves to the same model elsewhere. GPT-6 Luna isn't measured: an admin ticking it offers it.
     await s.tenant((tx) => setProviderModels(tx, ctx(), ALL, { kind: "openai", picked: ["gpt-6-luna"] }));
     const onOpenAi = { model: "gpt-6-luna", provider: "openai", reasoning: "high" };
     expect(await view(ALL)).toMatchObject({ default: onOpenAi, held: null });
     expect(await s.tenant((tx) => defaultChoice(tx, s.orgId, ALL))).toEqual(onOpenAi);
     await s.tenant((tx) => setProviderModels(tx, ctx(), ALL, { kind: "openai", picked: ["gpt-6.1-sol"] }));
-    luna.measured = null;
     expect((await view(ALL)).providers.find((p) => p.kind === "openai")).toMatchObject({
       shown: { key: "…RST9" },
-      missing: [],
+      missing: ["GPT-6.2 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra"],
     });
-    // A model OpenDash hasn't measured is never offered, whatever was stored, so nothing runs on it.
+    // A model OpenDash hasn't measured runs once an admin has ticked it, and only then: it says it isn't measured.
     solMeasured(false);
     expect((await view(ALL)).providers.find((p) => p.kind === "openai")?.models).toEqual([
-      expect.objectContaining({ id: "gpt-6.1-sol", picked: false }),
-      expect.objectContaining({ id: "gpt-6-luna", picked: false }),
+      expect.objectContaining({ id: "gpt-6.1-sol", picked: true, measured: null }),
+      expect.objectContaining({ id: "gpt-6-luna", picked: false, measured: null }),
     ]);
-    expect((await offered(ALL)).map(([provider]) => provider)).not.toContain("openai");
-    expect(await s.tenant((tx) => providerForRun(s.deps, tx, s.orgId, "openai", ALL))).toMatchObject({ picked: [] });
-    expect(
-      await problem(s.tenant((tx) => setProviderModels(tx, ctx(), ALL, { kind: "openai", picked: ["gpt-6.1-sol"] }))),
-    ).toBe("invalid: GPT-6.1 Sol isn't measured yet: it can be offered once OpenDash has measured it.");
+    expect((await offered(ALL)).map(([provider]) => provider)).toContain("openai");
+    expect(await s.tenant((tx) => providerForRun(s.deps, tx, s.orgId, "openai", ALL))).toMatchObject({
+      picked: ["gpt-6.1-sol"],
+    });
+    await s.tenant((tx) =>
+      setProviderModels(tx, ctx(), ALL, { kind: "openai", picked: ["gpt-6.1-sol", "gpt-6-luna"] }),
+    );
+    expect(await s.tenant((tx) => providerForRun(s.deps, tx, s.orgId, "openai", ALL))).toMatchObject({
+      picked: ["gpt-6.1-sol", "gpt-6-luna"],
+    });
     solMeasured(true);
     await s.tenant((tx) => removeProvider(tx, ctx(), "openai"));
     expect(await count(t?.secret_id as string)).toBe(0);

@@ -256,6 +256,25 @@ describe("a provider's test", () => {
       ok: true,
       available: { "gpt-6-luna": "gpt-6-luna" },
     });
+    // Out of quota is a 429 too (OpenAI's insufficient_quota), and no rate limit: a question on it would fail.
+    const broke = recorder((url) =>
+      url.endsWith("/models")
+        ? json({ data: [{ id: "gpt-6-luna" }] })
+        : json(
+            {
+              error: {
+                message: "You exceeded your current quota, please check your plan and billing details.",
+                code: "insufficient_quota",
+              },
+            },
+            429,
+          ),
+    );
+    expect(await checkProvider("openai", { apiKey: KEY }, { fetch: broke.fetch })).toEqual({
+      ok: false,
+      message: "OpenAI said (429): You exceeded your current quota, please check your plan and billing details.",
+      refused: true,
+    });
     const down = recorder(() => json({ error: { message: "The server is overloaded. Try again later." } }, 503));
     expect(await checkProvider("openai", { apiKey: KEY }, { fetch: down.fetch })).toEqual({
       ok: false,

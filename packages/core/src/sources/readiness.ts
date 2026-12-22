@@ -12,7 +12,7 @@
  * "Verified" is what the analyst uses: a definition with a released version, at that version.
  */
 import { sql, type TenantTx } from "@opendash/db";
-import { learningChoice } from "./learning";
+import { type LearningTable, learningChoice } from "./learning";
 
 export const READINESS_TABLES = 10;
 export const READINESS_METRICS = 5;
@@ -54,12 +54,20 @@ const ratio = (have: number, of: number) => (of > 0 ? Math.min(have, of) / of : 
 const against = (have: number, aim: number) =>
   have >= aim ? `${have.toLocaleString("en-US")} verified` : `${have} of ${aim}`;
 
+/**
+ * A source's key tables, from its tables most useful first (`learningChoice`): the ten its team queries most, or,
+ * without a query history, the first ten as ranked (the most joined, then the largest).
+ */
+export function keyTables(ranked: LearningTable[]): { tables: LearningTable[]; history: boolean } {
+  const history = ranked.some((t) => t.queries > 0);
+  return { tables: (history ? ranked.filter((t) => t.queries > 0) : ranked).slice(0, READINESS_TABLES), history };
+}
+
 export async function sourceReadiness(tx: TenantTx, orgId: string, connectionId: string): Promise<Readiness> {
   // Key tables are the ones the choose screen ranks first: the most used, else the most joined, then the
   // largest; an archive nobody joins never counts as key.
   const ranked = (await learningChoice(tx, orgId, connectionId))?.tables ?? [];
-  const history = ranked.some((t) => t.queries > 0);
-  const key = (history ? ranked.filter((t) => t.queries > 0) : ranked).slice(0, READINESS_TABLES);
+  const { tables: key, history } = keyTables(ranked);
   const profiledRows = key.length
     ? await tx.execute<{ fq_name: string }>(sql`
         select fq_name from app.catalog_object

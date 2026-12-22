@@ -6,6 +6,7 @@ import {
   listDefinitions,
   loadSemanticModel,
   reportsForDefinition,
+  sourceDatasetMap,
 } from "@opendash/core";
 import { withTenant } from "@opendash/db";
 import { cache } from "react";
@@ -32,3 +33,8 @@ export const sourceModelFor = cache((orgId: string, connectionId: string) =>
 /** Open reports on answers that used a definition (its page). */
 export const reportsFor = (orgId: string, userId: string, itemId: string) =>
   withTenant({ orgId, userId }, (tx) => reportsForDefinition(tx, { orgId, userId }, itemId));
+
+/** A source's datasets and how they join, proposals included: the map on Datasets and a dataset's Joins. */
+export const datasetMapFor = cache((orgId: string, connectionId: string) =>
+  withTenant({ orgId }, (tx) => sourceDatasetMap(tx, orgId, connectionId)),
+);

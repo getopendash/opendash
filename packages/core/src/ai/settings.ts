@@ -215,12 +215,12 @@ const iso = (t: string | null) => (t ? new Date(t).toISOString() : null);
 
 /**
  * What a list offers people, as a dialog ticks it: `picked`, or (none chosen yet) the measured ones. A model OpenDash
- * hasn't measured with the analyst is listed, never ticked, whatever was stored (its tool loop isn't
- * verified on it), so nothing runs on it until it's measured.
+ * hasn't measured with the analyst (its tool loop isn't verified on it) is listed and never ticked to begin with: it
+ * runs only once an admin ticks it, and says "Not measured yet" wherever it's picked.
  */
 function pickable(available: Available, picked: readonly string[] | null): PickableModel[] {
   const offers = CATALOG.filter((m) => m.id in available);
-  const ticked = new Set(picked ?? offers.map((m) => m.id));
+  const ticked = new Set(picked ?? offers.filter((m) => m.measured !== null).map((m) => m.id));
   return offers.map((m) => ({
     id: m.id,
     label: m.label,
@@ -229,13 +229,9 @@ function pickable(available: Available, picked: readonly string[] | null): Picka
     measured: m.measured,
     levels: levelsOf(m.id),
     defaultLevel: defaultLevelOf(m.id),
-    picked: ticked.has(m.id) && m.measured !== null,
+    picked: ticked.has(m.id),
   }));
 }
-
-/** Why a model can't be offered yet: OpenDash hasn't measured it with the analyst. */
-const notMeasured = (label: string) =>
-  new AiProblem("invalid", `${label} isn't measured yet: it can be offered once OpenDash has measured it.`);
 
 /** The allowed models of the makers a kind serves that a list doesn't have. */
 const missingFrom = (kind: ProviderKind, available: Available): string[] =>
@@ -590,7 +586,6 @@ export async function saveProvider(
     if (!m || !(id in test.available)) {
       throw new AiProblem("invalid", `${KINDS[kind].label} doesn't offer ${m?.label ?? id}.`);
     }
-    if (!m.measured) throw notMeasured(m.label);
   }
   const [previous] = await tx.execute<{ secret_id: string | null }>(sql`
     select secret_id from app.ai_provider where org_id = ${ctx.orgId} and kind = ${kind} for update`);
@@ -672,7 +667,6 @@ export async function setProviderModels(
     if (!view.models.some((x) => x.id === id)) {
       throw new AiProblem("invalid", `${view.label} doesn't offer ${m.label}.`);
     }
-    if (!m.measured) throw notMeasured(m.label);
   }
   const enabled = input.enabled ?? row?.enabled ?? true;
   if (kind === "opendash") {

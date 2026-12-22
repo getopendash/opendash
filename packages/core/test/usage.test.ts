@@ -9,6 +9,7 @@ import {
   runMetricQuery,
   saveGoal,
   saveVerifiedQuery,
+  sourceDatasetMap,
   submitQuestion,
   syncCases,
 } from "../src";
@@ -124,6 +125,50 @@ describe("used by", () => {
     expect(u.metrics.length).toBeGreaterThan(0);
     expect(u.dashboards.visible.map((d) => d.title)).toContain("Revenue");
     expect(u.verifiedQueries.map((q) => q.title)).toEqual(["MRR lately?"]);
+  });
+
+  it("says which of a dataset's metrics each dependent reads, for the diagram", async () => {
+    const mrr = ids.mrr?.id as string;
+    const metric = await usage("metric", "mrr");
+    // On a metric everything named reads the metric itself; a private dashboard is never keyed.
+    expect(Object.keys(metric.via).sort()).toEqual(
+      [...metric.dashboards.visible, ...metric.verifiedQueries, ...metric.goals].map((x) => x.id).sort(),
+    );
+    expect(new Set(Object.values(metric.via).flat())).toEqual(new Set([mrr]));
+    expect(metric.evalsBy[mrr]).toBe(metric.evalQuestions);
+
+    const dataset = await usage("dataset", "mrr_monthly");
+    const board = dataset.dashboards.visible.find((d) => d.title === "Revenue")?.id as string;
+    // Revenue asks for the mrr measure: it hangs off the metrics on that measure, MRR among them, not off the dataset.
+    expect(dataset.via[board]).toContain(mrr);
+    expect(dataset.via[board]).not.toContain(ids.mrr_monthly?.id);
+    expect(dataset.via[dataset.verifiedQueries[0]?.id as string]).toEqual([mrr]);
+    expect(dataset.via[dataset.goals[0]?.id as string]).toEqual([mrr]);
+    expect(dataset.evalsBy[mrr]).toBeGreaterThan(0);
+    for (const id of Object.keys(dataset.evalsBy)) expect(dataset.metrics.map((m) => m.id)).toContain(id);
+    // A dashboard that reads the dataset for a measure no metric is on hangs off the dataset.
+    const raw = await dashboard(s.userId, "Raw", [{ dataset: "mrr_monthly", measure: "no_such_measure" }]);
+    expect((await usage("dataset", "mrr_monthly")).via[raw]).toEqual([ids.mrr_monthly?.id]);
+  });
+
+  it("maps the source's datasets and how they join, each join once from many to one", async () => {
+    const map = await s.tenant((tx) => sourceDatasetMap(tx, s.orgId, s.connectionId));
+    expect(map.datasets.map((d) => d.ref)).toContain("mrr_monthly");
+    expect(map.datasets.find((d) => d.ref === "mrr_monthly")).toMatchObject({
+      id: ids.mrr_monthly?.id,
+      status: "verified",
+      metrics: expect.arrayContaining([expect.objectContaining({ id: ids.mrr?.id, name: "mrr" })]),
+    });
+    expect(map.joins.length).toBeGreaterThan(0);
+    const refs = new Set(map.datasets.map((d) => d.ref));
+    for (const j of map.joins) expect(refs.has(j.many) && refs.has(j.one), `${j.many} > ${j.one}`).toBe(true);
+    // A deleted dataset leaves the map, with its joins.
+    const gone = map.joins[0]?.one as string;
+    await s.t.owner`update app.context_item set deleted_at = now() where id = ${ids[gone]?.id ?? ""}`;
+    const without = await s.tenant((tx) => sourceDatasetMap(tx, s.orgId, s.connectionId));
+    expect(without.datasets.map((d) => d.ref)).not.toContain(gone);
+    expect(without.joins.some((j) => j.many === gone || j.one === gone)).toBe(false);
+    await s.t.owner`update app.context_item set deleted_at = null where id = ${ids[gone]?.id ?? ""}`;
   });
 
   it("is empty for a metric nothing uses", async () => {

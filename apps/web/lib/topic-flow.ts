@@ -1,51 +1,13 @@
-import { Graph, layout } from "@dagrejs/dagre";
 import type { TopicGraph } from "@opendash/core";
+import { type FlowEdge, type FlowNode, flowBuilder, flowNodes, place } from "./flow";
+
+export { NODE_W } from "./flow";
 
 /**
  * A topic's diagram for React Flow, laid out left to right by dagre so edges don't cross: how it was
  * learned → the term (and other terms on the same column) → what it means (its table and filter, one box) and the
  * tables it isn't → the guides and definitions on that table. Pure: tested apart from the drawing.
  */
-export type Tone = "term" | "isnt" | "plain" | "learned";
-
-export interface FlowNodeFields {
-  kind: string;
-  /** "Table · datawarehouse", "Guide"… */
-  label: string;
-  title: string;
-  /** A second line: the filter it means. */
-  sub: string | null;
-  /** For the hover card: the whole name and what it is. */
-  full: string;
-  detail: string | null;
-  href: string | null;
-  tone: Tone;
-}
-
-/** React Flow keeps node data as a record. */
-export type FlowNodeData = FlowNodeFields & Record<string, unknown>;
-
-export interface FlowNode {
-  id: string;
-  type: "topic";
-  position: { x: number; y: number };
-  width: number;
-  height: number;
-  data: FlowNodeData;
-}
-
-export interface FlowEdge {
-  id: string;
-  source: string;
-  target: string;
-  type: "topic";
-  data: { label: string | null; isnt: boolean };
-}
-
-export const NODE_W = 216;
-const LINE = 18;
-/** Characters of a title on one line at the node's width. */
-const PER_LINE = 26;
 const ON_MAX = 6;
 
 const KIND: Record<string, string> = {
@@ -57,9 +19,6 @@ const KIND: Record<string, string> = {
   metric: "Metric",
   learning: "How it was learned",
 };
-
-const heightOf = (title: string, sub: string | null) =>
-  12 + 16 + Math.min(2, Math.ceil(title.length / PER_LINE)) * LINE + (sub ? 16 : 0) + 12;
 
 /** schema.table → the table's name, and its schema for the label. */
 const split = (fq: string) => {
@@ -74,9 +33,7 @@ export function layoutTopicFlow(graph: TopicGraph): { nodes: FlowNode[]; edges: 
   const tableOf = new Map(graph.edges.filter((e) => e.rel === "PART_OF").map((e) => [e.src, e.dst]));
   // The column a term means and its table are one box: "subscriptions, where status is active".
   const boxOf = (id: string) => (byId.get(id)?.kind === "column" && tableOf.get(id) ? (tableOf.get(id) as string) : id);
-  const nodes = new Map<string, FlowNodeData>();
-  const put = (id: string, data: Omit<FlowNodeFields, "full"> & { full?: string }) =>
-    nodes.set(id, { ...data, full: data.full ?? data.title });
+  const { nodes, edges, put, link } = flowBuilder();
 
   const href = (n: TopicGraph["nodes"][number]): string | null => {
     switch (n.kind) {
@@ -152,17 +109,6 @@ export function layoutTopicFlow(graph: TopicGraph): { nodes: FlowNode[]; edges: 
   }
 
   // Edges as they read, left to right; what's on a table hangs off it (at most six, then "+N more").
-  const edges: FlowEdge[] = [];
-  const link = (source: string, target: string, label: string | null = null, isnt = false) => {
-    if (
-      nodes.has(source) &&
-      nodes.has(target) &&
-      source !== target &&
-      !edges.some((e) => e.source === source && e.target === target)
-    ) {
-      edges.push({ id: `${source}->${target}`, source, target, type: "topic", data: { label, isnt } });
-    }
-  };
   const onCount = new Map<string, number>();
   for (const e of graph.edges) {
     const src = byId.get(e.src);
@@ -197,45 +143,16 @@ export function layoutTopicFlow(graph: TopicGraph): { nodes: FlowNode[]; edges: 
     if (id !== term.id && !edges.some((e) => e.source === id || e.target === id)) nodes.delete(id);
   }
 
-  const g = new Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 22, ranksep: 132, marginx: 8, marginy: 8 });
-  g.setDefaultEdgeLabel(() => ({}));
-  for (const [id, d] of nodes) g.setNode(id, { width: NODE_W, height: heightOf(d.title, d.sub) });
-  for (const e of edges) g.setEdge(e.source, e.target);
-  layout(g);
+  const at = place(nodes, edges);
   // "N more on this table" goes last in its column, whatever order dagre chose.
   for (const id of nodes.keys()) {
     if (!id.startsWith("more:")) continue;
-    const at = g.node(id);
-    const below = [...nodes.keys()]
-      .map((other) => ({ other, p: g.node(other) }))
-      .filter(({ other, p }) => other !== id && p.x === at.x && p.y > at.y)
-      .sort((a, b) => b.p.y - a.p.y)[0];
-    if (below) [at.y, below.p.y] = [below.p.y, at.y];
+    const more = at.get(id);
+    if (!more) continue;
+    const below = [...at.entries()]
+      .filter(([other, p]) => other !== id && p.x === more.x && p.y > more.y)
+      .sort((a, b) => b[1].y - a[1].y)[0]?.[1];
+    if (below) [more.y, below.y] = [below.y, more.y];
   }
-  return {
-    nodes: [...nodes.entries()].map(([id, data]) => {
-      const p = g.node(id);
-      const height = heightOf(data.title, data.sub);
-      return {
-        id,
-        type: "topic" as const,
-        position: { x: p.x - NODE_W / 2, y: p.y - height / 2 },
-        width: NODE_W,
-        height,
-        data,
-      };
-    }),
-    edges,
-  };
-}
-
-/** The drawing's size at zoom 1, for its frame. */
-export function extentOf(nodes: FlowNode[]): { width: number; height: number } {
-  if (!nodes.length) return { width: 0, height: 0 };
-  const right = Math.max(...nodes.map((n) => n.position.x + n.width));
-  const bottom = Math.max(...nodes.map((n) => n.position.y + n.height));
-  const left = Math.min(...nodes.map((n) => n.position.x));
-  const top = Math.min(...nodes.map((n) => n.position.y));
-  return { width: right - left, height: bottom - top };
+  return { nodes: flowNodes(nodes, at), edges };
 }

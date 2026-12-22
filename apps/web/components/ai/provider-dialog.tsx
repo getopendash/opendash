@@ -151,7 +151,7 @@ function Field({
 
 /**
  * The models people can pick from it: its own list met with the allowlist, the measured ones ticked to begin with.
- * One OpenDash hasn't measured with the analyst is shown but can't be ticked until it is.
+ * One OpenDash hasn't measured with the analyst starts unticked and says so; an admin can still offer it.
  */
 function ModelList({
   models,
@@ -182,7 +182,7 @@ function ModelList({
         <button
           type="button"
           className="shrink-0 text-small text-link hover:underline"
-          onClick={() => onTick(new Set(models.filter((m) => m.measured).map((m) => m.id)))}
+          onClick={() => onTick(new Set(models.map((m) => m.id)))}
         >
           Select all
         </button>
@@ -191,8 +191,7 @@ function ModelList({
         {models.map((m) => (
           <li key={m.id} className="px-2.5 py-2">
             <Checkbox
-              isSelected={ticked.has(m.id) && Boolean(m.measured)}
-              isDisabled={!m.measured}
+              isSelected={ticked.has(m.id)}
               onChange={(on) => {
                 const next = new Set(ticked);
                 if (on) next.add(m.id);
@@ -215,7 +214,7 @@ function ModelList({
                     )}
                   </span>
                   <span className="text-small text-muted-tertiary">
-                    {m.measured ? m.blurb : `${m.blurb}. Offered once OpenDash has measured it.`}
+                    {m.measured ? m.blurb : `${m.blurb}. OpenDash hasn't tested its answers on this model.`}
                   </span>
                 </span>
                 <span className="flex shrink-0 flex-col items-end gap-0.5">

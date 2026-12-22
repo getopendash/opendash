@@ -1,5 +1,6 @@
 import { buttonVariants, Chip } from "@heroui/react";
 import {
+  type DatasetMap,
   type DatasetSpec,
   type DefinitionDerived,
   type DefinitionDetail,
@@ -24,11 +25,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { FlowDiagram } from "@/components/flow/flow-diagram";
 import { AskBeside } from "@/components/panel/ask-beside";
 import { PageFocus } from "@/components/panel/page-focus";
 import { TopBar } from "@/components/shell/top-bar";
 import { ago, shortDate } from "@/lib/format";
+import { layoutImpactFlow } from "@/lib/impact-flow";
 import { lineDiff } from "@/lib/line-diff";
+import { DatasetMapView } from "./dataset-map";
 import { DefinitionStatusChip } from "./definition-status";
 import { DefinitionTabs } from "./definition-tabs";
 import { DiscardDraft } from "./discard-draft";
@@ -369,6 +373,7 @@ export function DefinitionPage({
   now,
   reports = [],
   usage,
+  map,
 }: {
   d: DefinitionDetail;
   model: LoadedModel | null;
@@ -378,6 +383,8 @@ export function DefinitionPage({
   reports?: FeedbackReport[];
   /** What depends on it (its Used by). */
   usage?: DefinitionUsage;
+  /** A dataset's source's datasets and how they join (its Joins). */
+  map?: DatasetMap;
 }) {
   const metric = d.kind === "metric";
   const spec = d.spec;
@@ -386,6 +393,20 @@ export function DefinitionPage({
   const current = d.versions.find((v) => v.version === d.version);
   const changes = draft ? lineDiff(draft.body, d.body) : [];
   const changed = changes.filter((l) => l.kind === "added" || l.kind === "removed").length;
+  // What moves with it, drawn: a metric with the dataset it's built on.
+  const built = metric ? model?.definitions.get(`dataset:${(spec as MetricSpec).dataset}`) : null;
+  const impact = usage
+    ? layoutImpactFlow(
+        {
+          id: d.id,
+          kind: d.kind,
+          title: d.title,
+          dataset: built ? { id: built.id, title: model?.model.datasets.get(built.slug)?.label ?? built.slug } : null,
+        },
+        usage,
+      )
+    : null;
+  const joins = !metric && map?.joins.some((j) => j.many === d.slug || j.one === d.slug) ? map : null;
   const subline = [
     metric
       ? `Metric · on ${model?.model.datasets.get((spec as MetricSpec).dataset)?.label ?? (spec as MetricSpec).dataset}`
@@ -509,6 +530,32 @@ export function DefinitionPage({
                       <DatasetOverview spec={spec as DatasetSpec} model={model} />
                     ),
                   },
+                  ...(joins
+                    ? [
+                        {
+                          id: "joins",
+                          label: "Joins",
+                          panel: <DatasetMapView map={joins} source={d.connectionName} focus={d.slug} />,
+                        },
+                      ]
+                    : []),
+                  ...(impact?.nodes.length
+                    ? [
+                        {
+                          id: "impact",
+                          label: "Impact",
+                          panel: (
+                            <div className="flex flex-col gap-2">
+                              <FlowDiagram flow={impact} label={`What ${d.title} is used by`} />
+                              <p className="text-small text-muted-tertiary">
+                                What moves when this {d.kind} changes, left to right. A change reaches them once it's
+                                approved; until then they keep the released version.
+                              </p>
+                            </div>
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     id: "definition",
                     label: "Definition",

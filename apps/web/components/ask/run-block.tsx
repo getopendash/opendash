@@ -396,6 +396,9 @@ export function RunBlock({
   // Ended without an answer: stopped, interrupted, or an analyst that couldn't stand behind one.
   if (!active && !finishing && (!outcome || outcome.kind === "no_answer")) {
     const stopped = status === "cancelled";
+    // A run that ended saying why (a provider out of credit, no key on this server) shows that, not a fault of ours:
+    // trying again wouldn't help, and the reason says what would.
+    const ours = Boolean(error) && outcome?.kind !== "no_answer";
     return (
       <div className="flex flex-col gap-3">
         {header}
@@ -414,12 +417,12 @@ export function RunBlock({
             <Alert.Indicator />
             <Alert.Content>
               <Alert.Title>
-                {error
+                {ours
                   ? "Something went wrong on our side. Nothing was lost."
                   : "The analyst couldn't finish an answer."}
               </Alert.Title>
               <Alert.Description>
-                {error
+                {ours
                   ? "Your question and the queries that finished are saved. Try again and OpenDash continues from there."
                   : outcome?.kind === "no_answer"
                     ? outcome.reason

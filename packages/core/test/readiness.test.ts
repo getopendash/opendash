@@ -3,13 +3,22 @@
 import { dialectFor } from "@opendash/connectors";
 import { uuidv7 } from "@opendash/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { checkDefinitions, demoPack, installDefinitions, mineHistory, type Readiness, sourceReadiness } from "../src";
+import {
+  checkDefinitions,
+  demoPack,
+  installDefinitions,
+  mineHistory,
+  type Readiness,
+  sourceReadiness,
+  tableCoverage,
+} from "../src";
 import { type LearnedSource, learnedSource } from "./helpers/learned-source";
 
 let s: LearnedSource;
 const NOW = new Date("2026-10-11T12:00:00Z");
 const readiness = () => s.tenant((tx) => sourceReadiness(tx, s.orgId, s.connectionId));
 const part = (r: Readiness, key: string) => r.parts.find((p) => p.key === key);
+const coverageMap = () => s.tenant((tx) => tableCoverage(tx, s.orgId, s.connectionId));
 
 beforeAll(async () => {
   s = await learnedSource();
@@ -33,6 +42,12 @@ describe("readiness", () => {
     expect(part(r, "queries")).toMatchObject({ score: 0, detail: "0 of 10" });
     expect(part(r, "evals")).toMatchObject({ score: 0, next: { action: "add_evals" } });
     expect(r.score).toBe(20);
+    // The map of it: every table, the same ten as key, none read by a dataset.
+    const map = await coverageMap();
+    expect(map.history).toBe(false);
+    expect(map.tables.filter((t) => t.key)).toHaveLength(10);
+    expect(map.tables.every((t) => t.state === "none" && t.datasets.length === 0)).toBe(true);
+    expect(map.tables.every((t) => /^[0-9a-f-]{36}$/.test(t.id))).toBe(true);
   });
 
   it("counts verified definitions, and the tables a dataset covers once it's tested", async () => {
@@ -48,6 +63,8 @@ describe("readiness", () => {
     });
     expect(part(before, "metrics")).toMatchObject({ score: 1, detail: "13 verified", next: null });
     expect(part(before, "queries")).toMatchObject({ score: 0, detail: "0 of 10" });
+    // The map can't say what they read either, until they're tested.
+    expect(await coverageMap()).toMatchObject({ unmeasured: 8 });
 
     await checkDefinitions(s.deps, { orgId: s.orgId, connectionId: s.connectionId }, { now: NOW });
     const [subscriptions] = await s.t.owner<{ tables: string[] }[]>`
@@ -59,6 +76,24 @@ describe("readiness", () => {
     const coverage = part(after, "coverage");
     expect(coverage?.score).toBeGreaterThan(0);
     expect(coverage?.next?.action).toBe("verify_dataset");
+    // The map agrees with the score: the key tables it colours verified are the ones the score counts.
+    const map = await coverageMap();
+    const key = map.tables.filter((t) => t.key);
+    expect(`${key.filter((t) => t.state === "verified").length} of ${key.length} key tables`).toBe(coverage?.detail);
+    expect(map.tables.find((t) => t.name === "public.subscriptions")).toMatchObject({
+      state: "verified",
+      datasets: expect.arrayContaining([expect.objectContaining({ ref: "subscriptions", verified: true })]),
+    });
+    // A dataset back in review covers its tables as a draft only, unless a verified one reads them too.
+    await s.t.owner`
+      update app.context_item set released_version = null, status = 'proposed'
+      where connection_id = ${s.connectionId} and kind = 'dataset' and slug = 'subscriptions'`;
+    const draft = (await coverageMap()).tables.find((t) => t.name === "public.subscriptions");
+    expect(draft?.datasets).toContainEqual(expect.objectContaining({ ref: "subscriptions", verified: false }));
+    expect(draft?.state).toBe(draft?.datasets.some((d) => d.verified) ? "verified" : "draft");
+    await s.t.owner`
+      update app.context_item set released_version = current_version, status = 'verified'
+      where connection_id = ${s.connectionId} and kind = 'dataset' and slug = 'subscriptions'`;
     // A deleted definition doesn't count.
     const [gone] = await s.t.owner<{ id: string }[]>`
       update app.context_item set deleted_at = now()
@@ -91,6 +126,13 @@ describe("readiness", () => {
     );
     const r = await readiness();
     expect(r.history).toBe(true);
+    // The map's key tables follow: the two the team queries, the most-run first.
+    const map = await coverageMap();
+    expect(map.history).toBe(true);
+    expect(map.tables.filter((t) => t.key).map((t) => [t.name, t.queries, t.state])).toEqual([
+      ["public.users", 90, "none"],
+      ["public.subscriptions", 40, "verified"],
+    ]);
     const coverage = part(r, "coverage");
     expect(coverage?.detail).toMatch(/^\d of 2 most-used tables$/);
     // public.users has no dataset in the pack.

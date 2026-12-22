@@ -4,7 +4,8 @@ import { GitPullRequestArrow, Plus } from "lucide-react";
 import Link from "next/link";
 import { TopBar } from "@/components/shell/top-bar";
 import { requireTenant } from "@/lib/auth";
-import { canVerify, definitionsFor } from "@/lib/knowledge";
+import { canVerify, datasetMapFor, definitionsFor } from "@/lib/knowledge";
+import { DatasetMapView } from "./dataset-map";
 import { DefinitionsTable } from "./definitions-table";
 
 const COPY = {
@@ -24,6 +25,13 @@ export async function KnowledgeList({ kind }: { kind: DefinitionKind }) {
   const all = await definitionsFor(viewer.ctx.orgId);
   const proposed = all.filter((d) => d.status === "proposed");
   const sources = [...new Set(proposed.map((d) => d.connectionName))];
+  // How each source's datasets join, for those where anything does.
+  const connections = kind === "dataset" ? [...new Map(all.map((d) => [d.connectionId, d.connectionName]))] : [];
+  const maps = (
+    await Promise.all(
+      connections.map(async ([id, name]) => ({ id, name, map: await datasetMapFor(viewer.ctx.orgId, id) })),
+    )
+  ).filter((m) => m.map.joins.length);
   return (
     <>
       <TopBar
@@ -57,6 +65,19 @@ export async function KnowledgeList({ kind }: { kind: DefinitionKind }) {
                 Review
               </Link>
             </div>
+          ) : null}
+          {maps.length ? (
+            <section aria-labelledby="joins-title" className="flex flex-col gap-3">
+              <h2 id="joins-title" className="text-body font-medium">
+                How they join
+              </h2>
+              {maps.map((m) => (
+                <div key={m.id} className="flex flex-col gap-2">
+                  {maps.length > 1 ? <h3 className="font-mono text-small text-muted">{m.name}</h3> : null}
+                  <DatasetMapView map={m.map} source={m.name} />
+                </div>
+              ))}
+            </section>
           ) : null}
           <DefinitionsTable
             kind={kind}

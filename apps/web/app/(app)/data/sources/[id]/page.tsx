@@ -10,10 +10,12 @@ import {
   parseScheduleRule,
   sourceDraftState,
   sourceReadiness,
+  tableCoverage,
 } from "@opendash/core";
 import { withTenant } from "@opendash/db";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CoverageMap } from "@/components/sources/coverage-map";
 import { DefinitionsPanel } from "@/components/sources/definitions-panel";
 import { HealthPanel } from "@/components/sources/health-panel";
 import { LearningChoiceScreen } from "@/components/sources/learning-choice";
@@ -57,24 +59,29 @@ export default async function SourceOverview({ params }: { params: Promise<{ id:
   if (!data) notFound();
   const { source, run, test } = data;
   const canManage = canManageSources(viewer.role);
-  const { runs, readiness, drafts, picker, choice } = await withTenant(viewer.ctx, async (tx) => ({
-    runs: await listSyncRuns(tx, viewer.ctx.orgId, source.id, 5),
-    // What OpenDash learns of it, chosen by owners and admins.
-    choice: canManage && source.learnedAt ? await learningChoice(tx, viewer.ctx.orgId, source.id) : null,
-    // Only owners and admins see how ready a source is.
-    readiness: canManage && source.learnedAt ? await sourceReadiness(tx, viewer.ctx.orgId, source.id) : null,
-    // Its definitions; owners and admins can draft them from its tables.
-    drafts: source.learnedAt ? await sourceDraftState(tx, viewer.ctx.orgId, source.id) : null,
-    picker:
-      canManage && source.learnedAt
-        ? {
-            candidates: await draftCandidates(tx, viewer.ctx.orgId, source.id),
-            suggested: DRAFT_TABLES_SUGGESTED,
-            max: DRAFT_TABLES_MAX,
-            cost: await draftCost(tx, viewer.ctx.orgId),
-          }
-        : null,
-  }));
+  const { runs, readiness, drafts, picker, choice, coverage } = await withTenant(viewer.ctx, async (tx) => {
+    // Its tables, most useful first: what OpenDash learns of it is chosen by owners and admins.
+    const ranked = source.learnedAt ? await learningChoice(tx, viewer.ctx.orgId, source.id) : null;
+    return {
+      runs: await listSyncRuns(tx, viewer.ctx.orgId, source.id, 5),
+      choice: canManage ? ranked : null,
+      // Which of its tables the datasets read.
+      coverage: ranked ? await tableCoverage(tx, viewer.ctx.orgId, source.id, ranked.tables) : null,
+      // Only owners and admins see how ready a source is.
+      readiness: canManage && source.learnedAt ? await sourceReadiness(tx, viewer.ctx.orgId, source.id) : null,
+      // Its definitions; owners and admins can draft them from its tables.
+      drafts: source.learnedAt ? await sourceDraftState(tx, viewer.ctx.orgId, source.id) : null,
+      picker:
+        canManage && source.learnedAt
+          ? {
+              candidates: await draftCandidates(tx, viewer.ctx.orgId, source.id),
+              suggested: DRAFT_TABLES_SUGGESTED,
+              max: DRAFT_TABLES_MAX,
+              cost: await draftCost(tx, viewer.ctx.orgId),
+            }
+          : null,
+    };
+  });
   const now = Date.now();
   const learned = source.learnedAt !== null;
   // Why OpenDash can't see the team's queries, from the latest finished sync, for those who can turn it on.
@@ -228,6 +235,8 @@ export default async function SourceOverview({ params }: { params: Promise<{ id:
           </section>
 
           {drafts ? <DefinitionsPanel sourceId={source.id} state={drafts} picker={picker} now={now} /> : null}
+
+          {coverage ? <CoverageMap sourceId={source.id} coverage={coverage} /> : null}
 
           {readiness ? <ReadinessPanel sourceId={source.id} name={source.name} readiness={readiness} /> : null}
 

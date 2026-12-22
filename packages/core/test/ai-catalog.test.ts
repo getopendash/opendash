@@ -19,11 +19,13 @@ import {
 } from "../src";
 
 // Trimmed from the public lists (https://ai-gateway.vercel.sh/v1/models and https://openrouter.ai/api/v1/models,
-// read 2026-10-20): the allowlisted ids and the near names around them.
+// read 2026-10-20, and 2026-12-04 for the models added since): the allowlisted ids and the near names around them.
 const GATEWAY = [
   "anthropic/claude-fable-5",
   "anthropic/claude-fable-5.1",
   "anthropic/claude-fable-5.1-batch",
+  "anthropic/claude-fable-5.2",
+  "anthropic/claude-fable-5.2-fast",
   "anthropic/claude-haiku-5.5",
   "anthropic/claude-opus-5",
   "anthropic/claude-opus-5-fast",
@@ -36,11 +38,22 @@ const GATEWAY = [
   "google/gemini-3.1-pro-preview-batch",
   "google/gemini-3.8-flash",
   "google/gemini-3.8-flash-tts",
+  "google/gemini-4-argon",
+  "google/gemini-4-carbon",
+  "google/gemini-4-hydrogen",
+  "google/gemini-4-neon",
+  "google/gemini-4-neon-fast",
   "openai/gpt-6-luna",
   "openai/gpt-6-luna-fast",
   "openai/gpt-6-sol",
   "openai/gpt-6.1-sol",
   "openai/gpt-6.1-sol-batch",
+  "openai/gpt-6.1-terra",
+  "openai/gpt-6.1-terra-fast",
+  "openai/gpt-6.2-astra",
+  "openai/gpt-6.2-astra-fast",
+  "openai/gpt-6.2-sol",
+  "openai/gpt-6.2-sol-fast",
   "meta/llama-5-405b",
 ];
 const OPENROUTER = [
@@ -99,8 +112,15 @@ describe("a provider's list met with the allowlist", () => {
       "claude-opus-5-5": "anthropic/claude-opus-5.5",
       "claude-haiku-5-5": "anthropic/claude-haiku-5.5",
       "claude-fable-5-1": "anthropic/claude-fable-5.1",
+      "claude-fable-5-2": "anthropic/claude-fable-5.2",
+      "gpt-6.2-astra": "openai/gpt-6.2-astra",
+      "gpt-6.2-sol": "openai/gpt-6.2-sol",
       "gpt-6.1-sol": "openai/gpt-6.1-sol",
+      "gpt-6.1-terra": "openai/gpt-6.1-terra",
       "gpt-6-luna": "openai/gpt-6-luna",
+      "gemini-4-carbon": "google/gemini-4-carbon",
+      "gemini-4-neon": "google/gemini-4-neon",
+      "gemini-4-hydrogen": "google/gemini-4-hydrogen",
       "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
       "gemini-3.8-flash": "google/gemini-3.8-flash",
     });

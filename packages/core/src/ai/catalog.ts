@@ -8,7 +8,9 @@
  * as of 2026-10-10 (cache reads on Sonnet 5.5 fell from $0.20 to $0.10 on 2026-10-07); a cache write is the 5-minute
  * kind, the one `ephemeral` cache control makes. OpenAI's and Google's are from Vercel AI Gateway's public model list
  * (https://ai-gateway.vercel.sh/v1/models) as of 2026-10-20, which passes list prices through; Google charges no cache
- * write, so a write costs what input does. A cloud's regional surcharge isn't included. Each call's cost is worked out
+ * write, so a write costs what input does. The models added since (Claude Fable 5.2, GPT-6.2 Sol and Astra, GPT-6.1
+ * Terra, Gemini 4 Carbon, Neon and Hydrogen) are priced from the same gateway list as of 2026-12-04, and aren't
+ * measured yet: an admin can offer one, and it says so. A cloud's regional surcharge isn't included. Each call's cost is worked out
  * when it's made and stored on its usage_event, so a later price change never rewrites a past call.
  *
  * Thinking: each model lists the levels it takes and the AI SDK `reasoning` value each sends. Auto is
@@ -133,10 +135,38 @@ export const CATALOG: readonly CatalogModel[] = [
     measured: GOLDEN,
   },
   {
-    id: "gpt-6.1-sol",
-    gateway: "openai/gpt-6.1-sol",
+    id: "claude-fable-5-2",
+    gateway: "anthropic/claude-fable-5.2",
+    maker: "anthropic",
+    label: "Claude Fable 5.2",
+    blurb: "The newest Fable, for the hardest questions",
+    // The gateway's list, read 2026-12-04: the same window as Fable 5.1.
+    window: 1_000_000,
+    levels: CLAUDE_LEVELS,
+    price: { input: 8, cacheRead: 0.2, cacheWrite: 10, output: 40 },
+    measured: null,
+  },
+  {
+    id: "gpt-6.2-astra",
+    gateway: "openai/gpt-6.2-astra",
     maker: "openai",
-    label: "GPT-6.1 Sol",
+    label: "GPT-6.2 Astra",
+    blurb: "OpenAI's most capable",
+    levels: GPT_LEVELS,
+    price: {
+      input: 8,
+      cacheRead: 0.4,
+      cacheWrite: 10,
+      output: 40,
+      above: { inputTokens: 272_000, price: { input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 } },
+    },
+    measured: null,
+  },
+  {
+    id: "gpt-6.2-sol",
+    gateway: "openai/gpt-6.2-sol",
+    maker: "openai",
+    label: "GPT-6.2 Sol",
     blurb: "OpenAI's flagship",
     levels: GPT_LEVELS,
     price: {
@@ -145,6 +175,38 @@ export const CATALOG: readonly CatalogModel[] = [
       cacheWrite: 2.5,
       output: 10,
       above: { inputTokens: 272_000, price: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 15 } },
+    },
+    measured: null,
+  },
+  {
+    id: "gpt-6.1-sol",
+    gateway: "openai/gpt-6.1-sol",
+    maker: "openai",
+    label: "GPT-6.1 Sol",
+    blurb: "OpenAI's flagship before 6.2",
+    levels: GPT_LEVELS,
+    price: {
+      input: 2,
+      cacheRead: 0.1,
+      cacheWrite: 2.5,
+      output: 10,
+      above: { inputTokens: 272_000, price: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 15 } },
+    },
+    measured: null,
+  },
+  {
+    id: "gpt-6.1-terra",
+    gateway: "openai/gpt-6.1-terra",
+    maker: "openai",
+    label: "GPT-6.1 Terra",
+    blurb: "OpenAI's mid-priced model",
+    levels: GPT_LEVELS,
+    price: {
+      input: 1,
+      cacheRead: 0.05,
+      cacheWrite: 1.25,
+      output: 5,
+      above: { inputTokens: 272_000, price: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 7.5 } },
     },
     measured: null,
   },
@@ -164,6 +226,36 @@ export const CATALOG: readonly CatalogModel[] = [
     },
     measured: null,
     testModel: true,
+  },
+  {
+    id: "gemini-4-carbon",
+    gateway: "google/gemini-4-carbon",
+    maker: "google",
+    label: "Gemini 4 Carbon",
+    blurb: "Google's model for long, complex work",
+    levels: GEMINI_LEVELS,
+    price: { input: 4, cacheRead: 0.2, cacheWrite: 4, output: 20 },
+    measured: null,
+  },
+  {
+    id: "gemini-4-neon",
+    gateway: "google/gemini-4-neon",
+    maker: "google",
+    label: "Gemini 4 Neon",
+    blurb: "Google's fast reasoning model",
+    levels: GEMINI_LEVELS,
+    price: { input: 3, cacheRead: 0.15, cacheWrite: 3, output: 15 },
+    measured: null,
+  },
+  {
+    id: "gemini-4-hydrogen",
+    gateway: "google/gemini-4-hydrogen",
+    maker: "google",
+    label: "Gemini 4 Hydrogen",
+    blurb: "Google's fast, cheaper Gemini 4",
+    levels: GEMINI_LEVELS,
+    price: { input: 1.5, cacheRead: 0.075, cacheWrite: 1.5, output: 7.5 },
+    measured: null,
   },
   {
     id: "gemini-3.1-pro-preview",

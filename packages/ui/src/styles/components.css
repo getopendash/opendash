@@ -528,6 +528,15 @@
     gap: calc(var(--spacing) * 2);
   }
 
+  /* A source's coverage map: a tile per table, as many across as fit, a larger tile taking two columns or rows. */
+  .coverage-map {
+    display: grid;
+    grid-auto-flow: dense;
+    grid-auto-rows: calc(var(--spacing) * 11);
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--spacing) * 40), 1fr));
+    gap: calc(var(--spacing) * 1.5);
+  }
+
   /* A headline figure's change: green for good news, red for bad (its arrow and its traced number). */
   .answer-figures__change--good,
   .answer-figures__change--good .traced-number {

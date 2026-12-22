@@ -26,6 +26,7 @@ import {
 } from "@opendash/core";
 import { APICallError, generateText } from "ai";
 import { AwsClient } from "aws4fetch";
+import { readModelError } from "../harness/model-errors";
 import { ENDPOINTS, type Endpoint, languageModel, type Route, workspaceEndpoint } from "./build";
 import { readFailure, redact, toldBy, wordsIn } from "./said";
 
@@ -185,7 +186,8 @@ async function bedrockProfiles(c: BedrockCredentials, fetch: Fetch, secrets: rea
 /**
  * What a failed call says, for a person, and whether the provider refused the credentials. The status decides that,
  * not the error's class: the gateway files a refusal it has no class for (free credits that don't cover a model, 403)
- * as an internal error.
+ * as an internal error. A 429 is a rate limit, which passes, unless the provider says the account is out of quota
+ * (OpenAI's insufficient_quota): that key can't answer a question, so it's refused here as a run would refuse it.
  */
 export function callFailure(
   label: string,
@@ -194,8 +196,10 @@ export function callFailure(
 ): { ok: true } | { ok: false; message: string; refused: boolean } {
   const said = readFailure(error, secrets, BUDGETS.aiProviderTest.callMs);
   const name = (error as { name?: string })?.name ?? "";
-  if (said.status === 429 || name === "GatewayRateLimitError") return { ok: true };
+  const outOfQuota = readModelError(error).kind === "billing";
+  if ((said.status === 429 || name === "GatewayRateLimitError") && !outOfQuota) return { ok: true };
   const refused =
+    outOfQuota ||
     (said.status !== undefined && REFUSING.has(said.status)) ||
     name === "GatewayAuthenticationError" ||
     name === "GatewayInsufficientFundsError";

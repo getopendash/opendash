@@ -2,7 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { impactOf } from "../lib/impact";
 
-const none = { metrics: [], dashboards: { visible: [], hidden: 0 }, verifiedQueries: [], evalQuestions: 0, goals: [] };
+const none = {
+  metrics: [],
+  dashboards: { visible: [], hidden: 0 },
+  verifiedQueries: [],
+  evalQuestions: 0,
+  goals: [],
+  via: {},
+  evalsBy: {},
+};
 
 describe("impactOf", () => {
   it("is nothing when nothing depends on it", () => {

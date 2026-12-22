@@ -61,7 +61,8 @@ docker compose up -d                 # postgres, setup, web, worker; add --profi
   allowed model runs through it; without one, each maker's key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GOOGLE_GENERATIVE_AI_API_KEY`) runs its models. Workspaces can instead connect their own providers under Settings →
   AI: Anthropic, OpenAI, Google, Amazon Bedrock, Google Vertex AI, Vercel AI Gateway or OpenRouter. Only models
-  OpenDash has measured are offered.
+  on OpenDash's allowlist are offered. The ones it has measured on its golden set start ticked; an admin can tick the
+  others, which say "Not measured yet" wherever they're picked.
 - **Embeddings (optional).** With `OPENAI_API_KEY` (or a workspace's own OpenAI provider), the worker embeds released
   knowledge and table names, so the analyst finds terms and guides by meaning too. Without one, nothing is sent and
   search is by words.
