@@ -861,6 +861,7 @@ describe("stored prompts", () => {
     source,
     question: "Today is 2026-10-15; times are UTC.",
     verified: [],
+    dashboards: [],
     tools: ["answer"],
     attached: [],
     memories: 0,
@@ -891,6 +892,66 @@ describe("stored prompts", () => {
     await t.owner`update app.context_item set released_version = 2, current_version = 2 where id = ${vq}`;
     expect(await questions()).not.toContain("A verified query like it");
     expect(await questions()).toContain("What was MRR in September?");
+  });
+
+  it("sends one that describes a dashboard again only to who asked it, while they may still open it as it was given", async () => {
+    const [owner, asker] = [uuidv7(), uuidv7()];
+    await joins(owner);
+    await joins(asker);
+    const board = uuidv7();
+    await t.owner`
+      insert into app.dashboard (org_id, id, title, owner_id) values (${orgId}, ${board}, 'Renewals', ${owner})`;
+    const share = (role: string) => t.owner`
+      insert into app.dashboard_share (org_id, id, dashboard_id, user_id, role, added_by)
+      values (${orgId}, ${uuidv7()}, ${board}, ${asker}, ${role}, ${owner})
+      on conflict (org_id, dashboard_id, user_id) do update set role = excluded.role`;
+    await share("edit");
+    // The asker, given its draft as someone who may change it.
+    const ask1 = (text: string, threadId?: string) =>
+      submitQuestion(deps, {
+        orgId,
+        userId: asker,
+        connectionId,
+        text,
+        channel: "web",
+        model: "test-model",
+        ...(threadId ? { threadId } : {}),
+      });
+    const first = await ask1("What's in it?");
+    const asked = await claimRun(deps, { orgId, runId: first.runId }, "w1");
+    if (!asked) throw new Error("not claimed");
+    await recordPrompt(deps, asked, {
+      ...sent("The source layer."),
+      question: "Today is 2026-10-15.\n\nThe draft of Renewals: its queries.",
+      dashboards: [{ id: board, draft: true }],
+    });
+    await finalizeRun(deps, asked, "succeeded", { kind: "no_answer", reason: "Done." }, null, "finished");
+    const next = await ask1("And now?", first.threadId);
+    const running = await claimRun(deps, { orgId, runId: next.runId }, "w1");
+    if (!running) throw new Error("not claimed");
+    const told = async (askedBy: string | null = asker) =>
+      JSON.stringify((await rebuildTranscript(deps, { ...running, askedBy })).filter((m) => m.role === "user"));
+    expect(await told()).toContain("The draft of Renewals");
+    // Someone else asking in the conversation, even its owner, and a run nobody asked: the question reads without it.
+    for (const other of [owner, null]) {
+      expect(await told(other)).not.toContain("The draft of Renewals");
+      expect(await told(other)).toContain("What's in it?");
+    }
+    // Shared to view now: the draft they were given isn't theirs to see any more. Shared to edit again, it is.
+    await share("view");
+    expect(await told()).not.toContain("The draft of Renewals");
+    await share("edit");
+    expect(await told()).toContain("The draft of Renewals");
+    // As published, viewing is enough; and a share taken back, or a dashboard deleted, ends it.
+    await t.owner`
+      update app.run set prompt = jsonb_set(prompt, '{dashboards,0,draft}', 'false') where id = ${first.runId}`;
+    await share("view");
+    expect(await told()).toContain("The draft of Renewals");
+    await t.owner`delete from app.dashboard_share where dashboard_id = ${board}`;
+    expect(await told()).not.toContain("The draft of Renewals");
+    await share("edit");
+    await t.owner`update app.dashboard set deleted_at = now() where id = ${board}`;
+    expect(await told()).not.toContain("The draft of Renewals");
   });
 
   it("stores each layer once, and drops one no run refers to after a day", async () => {

@@ -4,7 +4,7 @@
  * it can be offered, how it prepares a run (its prompt's sections, the tools that run gets, what they read) and how it
  * ends. A new agent is one folder under agents/ with one `defineAgent`.
  */
-import type { ClaimedRun, GivenRef, RunOutcome } from "@opendash/core";
+import type { ClaimedRun, GivenDashboard, GivenRef, RunOutcome } from "@opendash/core";
 import type { Sections } from "../instructions/compose";
 import type { AgentTool, EffectClass, ToolContext } from "../tools/types";
 import type { AgentDeps } from "./deps";
@@ -39,11 +39,14 @@ export interface PreparedRun {
   time?: { wallMs: number; wrapUpAtMs: number };
   /**
    * What goes with this run's question, besides its question layer: the verified queries like it, corrections reported
-   * on the source. Stored, and sent with the question again on later questions. Never the asker's memory.
+   * on the source, the dashboards it's about as they were then. Stored, and sent with the question again on later
+   * questions. Never the asker's memory.
    */
   block?: string;
   /** The verified queries that block holds, by id and version: it's sent again only while each is still released so. */
   verified?: GivenRef[];
+  /** The dashboards that block describes: it's sent again only to the same asker, while they may still open each. */
+  dashboards?: GivenDashboard[];
   /**
    * What goes with the whole conversation, after the source layer: what's attached to it and the asker's memory. Rebuilt
    * every run (attachments are checked again for whoever asks) and never stored; the record keeps what it held.

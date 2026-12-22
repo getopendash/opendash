@@ -10,6 +10,7 @@ import type { Route } from "../providers/build";
 import type { AttemptScope } from "./attempt";
 import type { ResolvedModel } from "./model";
 import type { RunDeltas } from "./stream";
+import { fingerprinted } from "./thinking";
 import { CUT_SHORT } from "./tool-runner";
 import { tagged } from "./transcript";
 
@@ -77,7 +78,8 @@ export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: 
       const miss = cacheMissOf(scope, ev);
       const reasoning = ev.content.flatMap((p) => (p.type === "reasoning" ? [p.text] : [])).join("\n");
       const messageId = await commitAssistantMessage(deps, run, {
-        content: assistantContent(ev.content, resolved.route),
+        // Its thinking, with what it came after: it's sent again only while that reads the same.
+        content: fingerprinted(assistantContent(ev.content, resolved.route), scope.sentAt),
         text,
         reasoning,
         usage: {

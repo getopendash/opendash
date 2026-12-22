@@ -79,6 +79,12 @@ export interface AttemptScope {
   nudgedAt: number | null;
   started: number;
   log: (msg: string, fields?: Record<string, unknown>) => void;
+  /** Whether the model's thinking is bound to what came before it (Claude's), so what changed leaves it out. */
+  bound: boolean;
+  /** The fingerprint of what every call starts with, the system prompt and the tools (thinking.ts). */
+  start: string;
+  /** The fingerprint of all the last step sent: what the model's turn came after, kept with its thinking. */
+  sentAt: string;
   /** The messages the last step sent, before cache points: a fold shows as a prefix that changed (cache.ts). */
   lastSent?: ModelMessage[];
   /** Why this step's prefix differs from the last one's, when it does: what a cache miss is put down to. */

@@ -202,7 +202,8 @@ describe("the analyst builds dashboards", () => {
       answered("This source has no payroll data, so there's no dashboard to plan for it."),
     ]);
     expect((await run(model, q.runId))?.status).toBe("succeeded");
-    expect(lastResult(prompts[1])).toMatch(/"accepted":false.*no dataset or table payroll/);
+    expect(lastResult(prompts[1])).toContain('"accepted":false');
+    expect(lastResult(prompts[1])).toContain("no dataset or table payroll");
     expect(await outcomeOf(q.runId)).toMatchObject({ kind: "answer" });
   });
 

@@ -534,7 +534,15 @@ export {
   toolResultMessage,
   type Viewer,
 } from "./runs/ledger";
-export { BLOCK_MARK, type GivenRef, isBlock, type RunPrompt, type SentPrompt, withBlockOn } from "./runs/prompt";
+export {
+  BLOCK_MARK,
+  type GivenDashboard,
+  type GivenRef,
+  isBlock,
+  type RunPrompt,
+  type SentPrompt,
+  withBlockOn,
+} from "./runs/prompt";
 export { dashboardStarredBy, setDashboardStar, setThreadStar } from "./runs/stars";
 export {
   type AttachmentChip,

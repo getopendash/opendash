@@ -21,6 +21,8 @@ import type { AgentDeps } from "../../harness/deps";
 import { tablesFolder, tablesForPrompt } from "../../instructions/catalog";
 import {
   attachmentsForConversation,
+  dashboardsForMessage,
+  dashboardsGiven,
   fileNumbers,
   glossaryForPrompt,
   glossaryNumbers,
@@ -300,8 +302,8 @@ export const analyst = defineAgent({
           sources.others.slice(0, OTHER_SOURCES_MAX),
         )
       : null;
-    // What the whole conversation is given, rebuilt every run: what's attached to it, checked again for
-    // this asker, the dashboard skill, and their memory. The record keeps what it held, by id and version, the
+    // What the whole conversation is given, rebuilt every run: what's attached to it (its dashboards apart: they go
+    // with the question), checked again for this asker, the dashboard skill, and their memory. The record keeps what it held, by id and version, the
     // memories as a count.
     const conversation = {
       text: [
@@ -350,7 +352,8 @@ export const analyst = defineAgent({
           (dashboardsHere || !DASHBOARD_TOOL_NAMES.has(t.name)),
       ),
       context: { source, sources, context, definitions, asker, ...(askerNumbers ? { askerNumbers } : {}) },
-      block: verifiedForMessage(verified),
+      block: [dashboardsForMessage(attached.items), verifiedForMessage(verified)].filter(Boolean).join("\n\n"),
+      dashboards: dashboardsGiven(attached.items),
       verified: verified.map((v) => ({ kind: "verified_query", id: v.id, version: v.version })),
       conversation,
       ...(dashboardsHere ? { ending: { wrapUp: DASHBOARD_WRAP_UP, nudge: DASHBOARD_NUDGE } } : {}),

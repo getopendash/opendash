@@ -17,6 +17,7 @@ import {
   type AgentRunJob,
   type AttemptEnd,
   appendNote,
+  catalogModel,
   claimRun,
   FenceLost,
   finalizeRun,
@@ -54,6 +55,7 @@ import { beforeEachStep } from "./policy";
 import { repairCalls } from "./repair";
 import { resumeOwed } from "./resume";
 import { RunDeltas, type StreamPart } from "./stream";
+import { startOf } from "./thinking";
 import { ledgeredTools } from "./tool-runner";
 import { forRoute } from "./transcript";
 import { fitted, harder, tokensOf } from "./window";
@@ -306,6 +308,9 @@ async function attempt(
       nudgedAt: nudged ? modelCalls : null,
       started,
       log,
+      bound: catalogModel(run.model)?.maker === "anthropic",
+      start: "",
+      sentAt: "",
     };
     // What every call sends besides the conversation: the system blocks, the tools as the model reads them, and what
     // goes with the question.
@@ -317,6 +322,7 @@ async function attempt(
       })),
     );
     scope.fixed = tokensOf(scope.system) + tokensOf(toolsSent) + tokensOf(scope.block);
+    scope.start = startOf(scope.system, toolsSent);
     // The run's working time is a hard stop: whatever is running is stopped, and the run says it ran out of time.
     wall = setTimeout(() => ctl.abort(new OutOfTime()), Math.max(0, limits.wallMs - workedMs));
     wall.unref?.();
@@ -359,6 +365,7 @@ async function attempt(
       source: layers.source,
       question: block,
       verified: prepared.verified ?? [],
+      dashboards: prepared.dashboards ?? [],
       tools: prepared.tools.map((t) => t.name),
       attached: prepared.conversation?.attached ?? [],
       memories: prepared.conversation?.memories ?? 0,

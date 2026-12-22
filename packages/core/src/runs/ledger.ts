@@ -1028,6 +1028,7 @@ export async function recordPrompt(deps: LedgerDeps, run: RunRef, sent: SentProm
     attempt: run.attempt,
     ...Object.fromEntries(texts.map((t) => [t.layer, t.hash])),
     verified: sent.verified,
+    ...(sent.dashboards.length ? { dashboards: sent.dashboards } : {}),
     tools: sent.tools,
     attached: sent.attached,
     memories: sent.memories,
