@@ -353,6 +353,7 @@ function sensitiveExposure(info: StatementInfo, index: CatalogIndex): { personal
     for (const t of matches) flag(t, ref.column, true);
   }
   for (const star of info.stars) {
+    if (star.outer && star.qualifier) for (const t of byName.get(star.qualifier.toLowerCase()) ?? []) flagTable(t);
     const tables = star.from
       .filter(
         (f) => !star.qualifier || [f.alias, f.name].some((n) => n?.toLowerCase() === star.qualifier?.toLowerCase()),

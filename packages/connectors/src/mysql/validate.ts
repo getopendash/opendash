@@ -133,9 +133,9 @@ export function validateMySql(sql: string): StatementCheck {
   };
 
   /** Columns and stars a select-list entry returns, skipping what's inside count() (no values) and subqueries. */
-  const returned = (node: unknown, from: TableRef[]) => {
+  const returned = (node: unknown, from: TableRef[], bound: ReadonlySet<string>) => {
     if (Array.isArray(node)) {
-      for (const n of node) returned(n, from);
+      for (const n of node) returned(n, from, bound);
       return;
     }
     if (!isNode(node)) return;
@@ -143,14 +143,16 @@ export function validateMySql(sql: string): StatementCheck {
     if (node.type === "select" || isNode(node.ast)) return;
     if (node.type === "column_ref") {
       if (columnName(node.column) === "*") {
-        info.stars.push({ qualifier: typeof node.table === "string" ? node.table : null, from });
+        const qualifier = typeof node.table === "string" ? node.table : null;
+        // A star over a table of the query around this one (a lateral `select u.*`): its FROM isn't here.
+        info.stars.push({ qualifier, from, ...(qualifier && !bound.has(qualifier) ? { outer: true as const } : {}) });
         return;
       }
       const ref = columnRef(node);
       if (ref) info.returned.push(ref);
       return;
     }
-    for (const v of Object.values(node)) returned(v, from);
+    for (const v of Object.values(node)) returned(v, from, bound);
   };
 
   const literalOf = (n: unknown): { values: string[]; params: number[] } => {
@@ -195,9 +197,18 @@ export function validateMySql(sql: string): StatementCheck {
       );
     }
     const visible = withNames(node, scope).all;
+    const tables = directTables(from).filter((t) => t.schema !== null || !visible.has(t.name));
+    const bound = new Set(
+      from
+        .filter(isNode)
+        .flatMap((f) => [f.as, f.as ? null : f.table].filter((n): n is string => typeof n === "string")),
+    );
+    returned(node.columns, tables, bound);
+    // What a FROM entry is made of, other than a table or a query (each checked as itself), hands its columns on.
     returned(
-      node.columns,
-      directTables(from).filter((t) => t.schema !== null || !visible.has(t.name)),
+      from.filter(isNode).map((f) => f.expr),
+      tables,
+      bound,
     );
   };
 
