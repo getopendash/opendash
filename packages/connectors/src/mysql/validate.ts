@@ -41,11 +41,15 @@ const isNode = (v: unknown): v is Node => Boolean(v) && typeof v === "object" &&
 const columnName = (c: unknown): string | null =>
   typeof c === "string" ? c : isNode(c) && isNode(c.expr) && typeof c.expr.value === "string" ? c.expr.value : null;
 
+/** The table a column or star is of, as written or in backticks; null when it names none. */
+const tableOf = (n: Node): string | null =>
+  typeof n.table === "string" ? n.table : isNode(n.table) && typeof n.table.value === "string" ? n.table.value : null;
+
 function columnRef(n: unknown): { qualifier: string | null; column: string } | null {
   if (!isNode(n) || n.type !== "column_ref") return null;
   const column = columnName(n.column);
   if (!column || column === "*") return null;
-  return { qualifier: typeof n.table === "string" ? n.table : null, column };
+  return { qualifier: tableOf(n), column };
 }
 
 const STRINGS = new Set(["single_quote_string", "double_quote_string", "string", "natural_string"]);
@@ -59,11 +63,27 @@ const fnName = (n: Node): string => {
     .toLowerCase();
 };
 
+/**
+ * A FROM's entries in one list, those in brackets (`from (a join b)`, `a join (b join c)`) with the rest: the parser
+ * gives a bracketed join as an entry holding its own list. Null for a shape this doesn't know, which is refused: a
+ * table missed here would be one an unqualified * returns unchecked.
+ */
+function entries(from: unknown): Node[] | null {
+  if (from === null || from === undefined) return [];
+  if (Array.isArray(from)) {
+    const each = from.map((f) => (isNode(f) && Array.isArray(f.expr) ? entries(f) : isNode(f) ? [f] : null));
+    return each.some((e) => e === null) ? null : (each as Node[][]).flat();
+  }
+  if (!isNode(from) || !Array.isArray(from.expr)) return null;
+  const inside = entries(from.expr);
+  const joined = entries(from.joins ?? []);
+  return inside && joined ? [...inside, ...joined] : null;
+}
+
 /** The tables directly in a FROM list (not inside subqueries): what an unqualified * expands to. */
-function directTables(from: unknown): TableRef[] {
-  if (!Array.isArray(from)) return [];
+function directTables(from: Node[]): TableRef[] {
   return from
-    .filter((f): f is Node => isNode(f) && typeof f.table === "string")
+    .filter((f) => typeof f.table === "string")
     .map((f) => ({
       schema: typeof f.db === "string" ? f.db : null,
       name: f.table as string,
@@ -143,7 +163,7 @@ export function validateMySql(sql: string): StatementCheck {
     if (node.type === "select" || isNode(node.ast)) return;
     if (node.type === "column_ref") {
       if (columnName(node.column) === "*") {
-        info.stars.push({ qualifier: typeof node.table === "string" ? node.table : null, from });
+        info.stars.push({ qualifier: tableOf(node), from });
         return;
       }
       const ref = columnRef(node);
@@ -185,19 +205,24 @@ export function validateMySql(sql: string): StatementCheck {
       return fail("denied_clause", "SELECT … INTO writes a file or a variable; OpenDash only reads.");
     }
     if (node.locking_read) return fail("locks_rows", "FOR UPDATE / FOR SHARE locks rows; OpenDash only reads.");
-    const from = Array.isArray(node.from) ? (node.from as unknown[]) : [];
+    const from = entries(node.from);
+    if (!from)
+      return fail("syntax", "OpenDash can't read this query's FROM: list its tables and joins without brackets.");
     if (from.length > 1) info.joins += from.length - 1;
     // The parser reads a FULL JOIN; MySQL reads "full" as the first table's alias and runs an inner join, silently.
-    if (from.some((f) => isNode(f) && typeof f.join === "string" && /^full\b/i.test(f.join))) {
+    if (from.some((f) => typeof f.join === "string" && /^full\b/i.test(f.join))) {
       return fail(
         "denied_clause",
         "MySQL has no FULL JOIN (it would read full as an alias and join inner): union a LEFT JOIN with a RIGHT JOIN.",
       );
     }
     const visible = withNames(node, scope).all;
+    const tables = directTables(from).filter((t) => t.schema !== null || !visible.has(t.name));
+    returned(node.columns, tables);
+    // What a FROM entry is made of, other than a table or a query (each checked as itself), hands its columns on.
     returned(
-      node.columns,
-      directTables(from).filter((t) => t.schema !== null || !visible.has(t.name)),
+      from.map((f) => f.expr),
+      tables,
     );
   };
 
