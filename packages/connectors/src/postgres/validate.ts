@@ -117,6 +117,8 @@ function directTables(node: unknown, out: TableRef[]) {
     });
     return;
   }
+  const sample = n?.RangeTableSample as Node | undefined;
+  if (sample) directTables(sample.relation, out);
   const join = n?.JoinExpr as Node | undefined;
   if (join) {
     directTables(join.larg, out);
@@ -124,7 +126,36 @@ function directTables(node: unknown, out: TableRef[]) {
   }
 }
 
-/** Collects the columns and stars a select-list entry returns, skipping what's inside count(). */
+const aliasOf = (n: Node | undefined) => n?.alias as { aliasname?: string; colnames?: unknown[] } | undefined;
+
+/**
+ * Columns given other names where they're read: a table's (`users u(a, b)`), a whole join's (`(a join b) j`), and the
+ * ones a join matches on (`using (email) as k`). The new names say nothing of the columns behind them, so every column
+ * they could stand for counts as returned.
+ */
+function renamed(node: unknown, info: StatementInfo, isTable: (t: TableRef) => boolean) {
+  const n = node as Node;
+  const range = n?.RangeVar as Node | undefined;
+  const join = n?.JoinExpr as Node | undefined;
+  const sample = n?.RangeTableSample as Node | undefined;
+  if ((range && aliasOf(range)?.colnames?.length) || (join && aliasOf(join))) {
+    const tables: TableRef[] = [];
+    directTables(node, tables);
+    info.stars.push({ qualifier: null, from: tables.filter(isTable) });
+  }
+  if (sample) renamed(sample.relation, info, isTable);
+  if (join) {
+    if (join.join_using_alias)
+      for (const column of names(join.usingClause)) info.returned.push({ qualifier: null, column });
+    renamed(join.larg, info, isTable);
+    renamed(join.rarg, info, isTable);
+  }
+}
+
+/**
+ * Collects the columns and stars an expression hands on (a select list's entry, a VALUES row, what a FROM entry is made
+ * of), skipping what's inside count(), a join's condition, and queries inside it, which are read as their own SELECT.
+ */
 function returned(node: unknown, info: StatementInfo, from: TableRef[]) {
   if (Array.isArray(node)) {
     for (const n of node) returned(n, info, from);
@@ -133,7 +164,8 @@ function returned(node: unknown, info: StatementInfo, from: TableRef[]) {
   if (!node || typeof node !== "object") return;
   for (const [key, raw] of Object.entries(node as Node)) {
     if (key === "FuncCall" && (names((raw as Node).funcname).at(-1) ?? "").toLowerCase() === "count") continue;
-    if (key === "SubLink") continue; // a subquery's own select list is checked as its own SelectStmt
+    if (key === "SubLink" || key === "SelectStmt") continue; // checked as its own SelectStmt
+    if (key === "quals") continue; // a join's condition filters
     if (key === "ColumnRef") {
       const fields = ((raw as Node).fields as unknown[] | undefined) ?? [];
       if (fields.some((f) => (f as Node)?.A_Star !== undefined)) {
@@ -212,12 +244,18 @@ export async function validatePostgres(sql: string): Promise<StatementCheck> {
     if (from.length > 1) info.joins += from.length - 1;
     // What the statement returns: columns in the select list (outside count(), which returns no values), and
     // stars. Whole-row references (to_jsonb(u)) are single-name refs the gateway resolves against aliases.
+    // A VALUES row and what a FROM entry is made of (unnest(…), json_table(…)) hand their columns on under names of
+    // their own, which the select list then returns: they count as returned where they're written.
     // Its stars read the tables in its FROM, never a CTE it can see (a CTE's columns are its own query's).
     const visible = withNames(node, scope).all;
     const direct: TableRef[] = [];
     for (const f of from) directTables(f, direct);
-    const tables = direct.filter((t) => t.schema !== null || !visible.has(t.name));
+    const isTable = (t: TableRef) => t.schema !== null || !visible.has(t.name);
+    const tables = direct.filter(isTable);
     for (const target of (node.targetList as unknown[] | undefined) ?? []) returned(target, info, tables);
+    returned(node.valuesLists, info, tables);
+    returned(from, info, tables);
+    for (const f of from) renamed(f, info, isTable);
     for (const branch of [node.larg, node.rarg]) {
       if (branch && typeof branch === "object") selectStmt(branch as Node, visible);
     }

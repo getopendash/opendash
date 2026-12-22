@@ -204,7 +204,8 @@ export function analyse(roots: TreeNode[]): AnalysedStatement {
           out = new Set();
         } else if (source.label === "TABLE") out = new Set([base(source, column)]);
         else if (source.label === "QUERY" || source.label === "UNION") out = outputFlow(source, column);
-        // JOIN … USING, ARRAY JOIN and lambda arguments: everything under the source, to be safe.
+        else if (source.label === "ARRAY_JOIN") out = joinedFlow(source, column);
+        // JOIN … USING and lambda arguments: everything under the source, to be safe.
         else out = union(source.children.map(flow));
         break;
       }
@@ -230,6 +231,23 @@ export function analyse(roots: TreeNode[]): AnalysedStatement {
     visiting.delete(n);
     memo.set(n, out);
     return out;
+  };
+
+  /**
+   * What an ARRAY JOIN's column is made of: its own EXPRESSION, since the column names the ARRAY_JOIN itself as its
+   * source (following that again found nothing, and `array join [email] as x` returned addresses). One that isn't
+   * listed exactly once: every expression it joins, and everything it joins them to.
+   */
+  const joinedFlow = (join: TreeNode, column: string): Set<string> => {
+    const listed = section(join, "JOIN EXPRESSIONS")?.children.find((c) => c.label === "LIST")?.children ?? [];
+    const named = listed.filter((c) => c.label === "COLUMN" && c.attrs.column_name === column);
+    const expression = (c: TreeNode) => section(c, "EXPRESSION");
+    if (named.length === 1 && expression(named[0] as TreeNode))
+      return flow(expression(named[0] as TreeNode) as TreeNode);
+    return union([
+      ...listed.map((c) => flow(expression(c) ?? c)),
+      ...join.children.filter((c) => c.label !== "JOIN EXPRESSIONS").map(flow),
+    ]);
   };
 
   /** What flows into one named output of a QUERY or UNION. */

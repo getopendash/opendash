@@ -352,13 +352,12 @@ function sensitiveExposure(info: StatementInfo, index: CatalogIndex): { personal
     for (const t of whole ?? []) flagTable(t); // to_jsonb(u): the whole row
     for (const t of matches) flag(t, ref.column, true);
   }
+  // `t.*`: every table `t` is bound to in any scope, as for a column. Which of them it means depends on the scope
+  // (a query around it, an alias that hides another), and guessing that wrong would let a table's columns through.
   for (const star of info.stars) {
-    const tables = star.from
-      .filter(
-        (f) => !star.qualifier || [f.alias, f.name].some((n) => n?.toLowerCase() === star.qualifier?.toLowerCase()),
-      )
-      .map((f) => resolveTable(index, f.schema, f.name))
-      .filter((t): t is IndexedTable => Boolean(t));
+    const tables = star.qualifier
+      ? [...(byName.get(star.qualifier.toLowerCase()) ?? [])]
+      : star.from.map((f) => resolveTable(index, f.schema, f.name)).filter((t): t is IndexedTable => Boolean(t));
     for (const t of tables) flagTable(t);
   }
   return { personal: [...personal], secret: [...secret] };

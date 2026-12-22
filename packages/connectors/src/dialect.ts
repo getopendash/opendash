@@ -64,8 +64,14 @@ export interface StatementInfo {
    * integer division would round the result down (DialectAdvice.check).
    */
   divisions?: { left: DivisionSide; right: DivisionSide }[];
-  /** `*` and `t.*` in select lists, with the base tables directly in that SELECT's FROM. */
-  stars: { qualifier: string | null; from: { schema: string | null; name: string; alias: string | null }[] }[];
+  /**
+   * `*` and `t.*` in select lists. `from`: the base tables directly in that SELECT's FROM, which a bare `*` stands for.
+   * A `t.*` can be a table of a query around it (a lateral `select u.*`), so it counts for every table named `t`.
+   */
+  stars: {
+    qualifier: string | null;
+    from: { schema: string | null; name: string; alias: string | null }[];
+  }[];
 }
 
 export type StatementCheck =
