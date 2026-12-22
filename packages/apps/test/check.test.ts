@@ -35,7 +35,6 @@ export default function App() { const r = useQuery("q_accounts"); r.cell(0, "sea
       `export default function App() { const v = [120, 340, 560]; return <p>{v.length}</p>; }`,
       /useQuery/,
     ],
-    ["a colour", `export default function App() { return <p style={{ color: "#ff0000" }}>x</p>; }`, /colour/],
     ["storage", `export default function App() { localStorage.setItem("a", "b"); return null; }`, /localStorage/],
     [
       "navigating away",

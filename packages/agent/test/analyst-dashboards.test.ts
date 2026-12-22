@@ -175,7 +175,7 @@ describe("the analyst builds dashboards", () => {
     expect((await run(model, q.runId))?.status).toBe("succeeded");
     expect(systemOf(prompts[0])).toContain("build-an-app");
     // The taste and the parts' API are read when needed, not sent with every call.
-    expect(systemOf(prompts[0])).toContain("/skills/opendash/app-design/SKILL.md");
+    expect(systemOf(prompts[0])).toContain("/skills/opendash/frontend-design/SKILL.md");
     expect(systemOf(prompts[0])).toContain("/skills/opendash/react-app-craft/SKILL.md");
     expect(systemOf(prompts[0])).not.toContain("useNamedQuery");
     expect(systemOf(prompts[0])).toMatch(/- accounts \(key: id\)/);

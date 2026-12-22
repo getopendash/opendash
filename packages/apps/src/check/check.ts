@@ -320,7 +320,7 @@ export function describeProblems(result: CheckResult, max = 30): string {
 
 /**
  * A draft's live preview: its code bundled as it stands, with no type check, refused only by the rules that keep the
- * frame safe (never by style or typed figures, which the full check enforces before a version). Fast enough to run on
+ * frame safe (never by typed figures, which the full check enforces before a version). Fast enough to run on
  * every write. Null when they don't bundle yet (an import of a file not written, a syntax error mid-way): the last
  * preview stays.
  */
@@ -331,4 +331,3 @@ export async function previewParts(files: PartFiles): Promise<{ bundle: string; 
   if (!bundled.ok || !bundled.code || bundled.code.length > LIMITS.bundleBytes) return null;
   return { bundle: bundled.code, bundleHash: createHash("sha256").update(bundled.code).digest("hex") };
 }
-export { type LookFinding, lookFindings } from "./looks";

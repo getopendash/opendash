@@ -19,6 +19,9 @@ Third-party material carried in this repository:
   (MIT License, see packages/ui/vendor/pair/LICENSE), with OpenDash's own additions.
 - The patterns that read a model provider's error text in packages/agent/src/harness/model-errors.ts are adapted from
   pi-ai (MIT License, see licenses/pi-ai.txt).
+- The skills in packages/agent/src/skills/claude are Anthropic's, their text unchanged (Apache License 2.0, see LICENSE):
+  "analyze", "explore-data" and "validate-data" from https://github.com/anthropics/knowledge-work-plugins, and
+  "frontend-design" from https://github.com/anthropics/skills. Each file names the version it was taken from.
 
 Dependencies are installed from their own packages under their own licenses. `pnpm licenses list` prints them, and
 `pnpm check:licenses` checks them against the policy in docs/operations/LICENSING.md.

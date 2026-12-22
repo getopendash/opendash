@@ -1,9 +1,9 @@
-// An App's code check's rules, on the syntax tree (not regexes over text): the secure step, typed figures, style, imports.
+// An App's code check's rules, on the syntax tree (not regexes over text): the secure step, typed figures, imports.
 // A builder gets each failure with its file, line and a fix it can act on.
 import ts from "typescript";
 
 export interface Finding {
-  rule: "secure" | "typed-figure" | "style" | "import";
+  rule: "secure" | "typed-figure" | "import";
   file: string;
   line: number;
   message: string;
@@ -64,7 +64,6 @@ const LAYOUT_PROPS = new Set([
 // A figure in fixed text: money, a percentage, a number with separators, or a decimal. A plain whole number (an id,
 // a year, "Top 10") isn't one.
 const FIGURE = /(\$\s?\d)|(\d\s?%)|(\d{1,3}(,\d{3})+)|(\d+\.\d+)/;
-const COLOUR = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch)\(/i;
 // Elements the runtime's lockdown refuses to create: caught here, so it's a build error with a fix, not a crash.
 const BANNED_TAGS = new Set([
   "a",
@@ -256,15 +255,6 @@ export function checkRules(files: Map<string, string>): Finding[] {
         ts.isNumericLiteral(n.initializer.expression)
       )
         add("typed-figure", n, "A typed number passed as a value. Use a query cell, derive() or useAssumption().");
-      // ---- style: colours come from the kit's tokens
-      if (ts.isStringLiteralLike(n) && COLOUR.test(n.text) && !insideLayoutProp(n.parent ?? n))
-        add(
-          "style",
-          n,
-          `A colour literal (“${n.text.slice(0, 30)}”). Use the kit's tokens, var(--accent) and friends.`,
-        );
-      if (ts.isStringLiteralLike(n) && COLOUR.test(n.text) && insideLayoutProp(n))
-        add("style", n, `A colour literal in a style (“${n.text.slice(0, 30)}”). Use var(--…) tokens.`);
       ts.forEachChild(n, visit);
     };
     visit(sf);

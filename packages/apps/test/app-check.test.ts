@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { checkParts } from "../src/check/check";
 import { candidatesOf, stylesProblems } from "../src/check/css";
-import { SUPPORT_DESK_FILES, supportDeskManifest } from "../src/examples";
+import { API_CALLS_FILES, SUPPORT_DESK_FILES, supportDeskManifest } from "../src/examples";
 import { proof } from "./fixtures/proof";
 
 const definition = proof;
@@ -52,6 +52,26 @@ describe("an App's check", () => {
       expect.stringMatching(/loads nothing from outside/),
     ]);
     expect(stylesProblems(".a { background: url(data:image/png;base64,AAA) }")).toEqual([]);
+  });
+
+  it("takes the App's own colours: in a class, a style, a drawing, and over the theme's variables", async () => {
+    const r = await checkParts({
+      files: {
+        "/App.tsx": `export default function App() {
+  return <main className="bg-[#0b3d2e] text-amber-300" style={{ borderColor: "rgb(11 61 46)" }}><svg><rect fill="#ffb84d" width={4} height={4} /></svg></main>;
+}`,
+        "/styles.css": ":root:root { --chart-1: #0b6e4f; }",
+      },
+      definition: definition(),
+    });
+    expect(r.errors).toEqual([]);
+    expect(r.bundle).toContain("0b3d2e");
+    expect(r.bundle).toContain("--chart-1");
+  });
+
+  it("builds the API's example, each call as the skill shows it", async () => {
+    const r = await checkParts({ files: API_CALLS_FILES, definition: supportDeskManifest("c") });
+    expect(r.errors).toEqual([]);
   });
 
   it("finds class names in its code", () => {

@@ -9,7 +9,7 @@
  * reads the run's source. Its code is bundled and type-checked here, in the worker
  * (esbuild and TypeScript never run in the web server).
  */
-import { checkParts, describeProblems, lookFindings, oversize, LIMITS as PART_LIMITS } from "@opendash/apps/build";
+import { checkParts, describeProblems, oversize, LIMITS as PART_LIMITS } from "@opendash/apps/build";
 import { AppPlan, checkDefinition, OwnDataset, Plan, type Problem } from "@opendash/apps/dashboard";
 import { dashboardEditableBy, dashboards, fenced } from "@opendash/core";
 import { sql } from "@opendash/db";
@@ -495,20 +495,12 @@ export const dashboardSave = defineTool({
         const after = await dashboards.workingCopy(tx, actor, id);
         return { id, made, revision: result.revision, base: after ? baseOf(after) : null };
       });
-      // What in its code looks generated: findings to fix with the rest, never a refusal.
-      const looks = lookFindings(files).map((f) => `${f.file}: ${f.message}`);
       return {
         value: {
           dashboard_id: saved.id,
           base: saved.base,
           saved: "draft",
-          ...(looks.length
-            ? {
-                looks_generated: looks,
-                looks_note: "Saved. These look generated (app-design's anti-slop.md): fix them with your next edits.",
-              }
-            : {}),
-          next: "The person sees the draft beside the conversation. Go on with what's left (a component, a fix); before you answer, call app_check and fix what it finds, and read each file once against react-app-craft and app-design's review. When it's what was asked for, answer in two or three lines: what's there and what it's for, and that it's a draft they publish from its page when it looks right. No figures: the App shows them.",
+          next: "The person sees the draft beside the conversation. Go on with what's left (a component, a fix); before you answer, call app_check and fix what it finds, and read each file once against react-app-craft and validate-data. When it's what was asked for, answer in two or three lines: what's there and what it's for, and that it's a draft they publish from its page when it looks right. No figures: the App shows them.",
         },
         summary: {
           dashboardId: saved.id,
