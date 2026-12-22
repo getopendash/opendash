@@ -13,6 +13,7 @@ import type { RunDeltas } from "./stream";
 import { fingerprinted } from "./thinking";
 import { CUT_SHORT } from "./tool-runner";
 import { tagged } from "./transcript";
+import { CHARS_PER_TOKEN } from "./window";
 
 type ContentPart = LanguageModelCallEndEvent["content"][number];
 
@@ -67,6 +68,46 @@ export function cacheMissOf(
   return miss;
 }
 
+/** English text and code, in characters a token: what a cut call's size is read as. */
+const CUT_CHARS_PER_TOKEN = 4;
+
+/**
+ * A call cut while the model was still writing: the provider bills it and its usage never arrives, so what it cost is
+ * estimated (what it sent, the part the last call left in the cache read back, and what it had written) and counted
+ * like any other, marked as an estimate. Never stops the run from ending.
+ */
+export async function commitCutCall(scope: AttemptScope, resolved: ResolvedModel, writtenChars: number): Promise<void> {
+  const sent = Math.round((scope.sent * CHARS_PER_TOKEN) / CUT_CHARS_PER_TOKEN);
+  const read = Math.min(scope.lastCache?.tokens ?? 0, sent);
+  const usage = {
+    inputTokens: sent,
+    cachedInputTokens: read,
+    cacheWriteTokens: sent - read,
+    outputTokens: Math.ceil(writtenChars / CUT_CHARS_PER_TOKEN),
+    estimated: true,
+  };
+  try {
+    await commitAssistantMessage(scope.deps, scope.run, {
+      content: [],
+      text: "",
+      reasoning: "",
+      usage,
+      finishReason: "cut",
+      provider: resolved.provider,
+      keySource: resolved.keySource,
+    });
+    scope.state.costUsd +=
+      costOf(scope.run.model, {
+        noCacheTokens: 0,
+        cacheReadTokens: read,
+        cacheWriteTokens: sent - read,
+        outputTokens: usage.outputTokens,
+      }) ?? 0;
+  } catch (error) {
+    scope.log("a cut call's cost wasn't recorded", { runId: scope.run.id, error: (error as Error)?.name ?? "error" });
+  }
+}
+
 export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: RunDeltas | null) {
   const { deps, run, state } = scope;
   return async (ev: LanguageModelCallEndEvent) => {
@@ -74,6 +115,7 @@ export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: 
       // What this call streamed goes out before its message is committed; its tail is dropped.
       await deltas?.endCall();
       scope.steps += 1;
+      scope.ended += 1;
       const text = ev.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
       const miss = cacheMissOf(scope, ev);
       const reasoning = ev.content.flatMap((p) => (p.type === "reasoning" ? [p.text] : [])).join("\n");

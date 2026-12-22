@@ -61,8 +61,10 @@ export interface PreparedRun {
   /**
    * This run's own words for wrapping up and for the nudge, when its tools differ from its agent's other runs' (a
    * Modeler leading a batch hands tables out; it proposes nothing): each names only the tools the run has.
+   * `midway` is for a run that stopped in plain words after one of `tools` ran (an App half built): it's told to go
+   * on, once, and keeps its tools and its steps.
    */
-  ending?: { wrapUp: string; nudge: string };
+  ending?: { wrapUp: string; nudge: string; midway?: { tools: string[]; nudge: string } };
   /**
    * A person's run that pauses instead of failing: at its dollar ceiling (null: none), or at the
    * end of a working slice (its time), it ends at a step boundary as paused, saying what it spent; "Continue" is the

@@ -6,7 +6,7 @@ import type { LanguageModelV4Content } from "@ai-sdk/provider";
 import { getRun, runEvents, submitQuestion } from "@opendash/core";
 import { type LearnedSource, learnedSource } from "@opendash/core/testing";
 import { APICallError } from "ai";
-import type { MockLanguageModelV4 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { type AgentDeps, type AgentTool, analyst, defineAgent, runAttempt } from "../src";
@@ -175,6 +175,42 @@ describe("a model error", () => {
     );
     expect(result).toMatchObject({ status: "succeeded" });
     expect(await endedWith(q.runId)).toEqual(["finished"]);
+  });
+});
+
+describe("a call cut while the model was writing", () => {
+  it("is counted at an estimate, as the provider bills it and never says for what", async () => {
+    const q = await ask("How did MRR change last month?");
+    // 4,000 characters written, then the connection breaks: no usage ever arrives.
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(c) {
+            c.enqueue({ type: "stream-start", warnings: [] });
+            c.enqueue({ type: "reasoning-start", id: "r" });
+            for (let i = 0; i < 40; i += 1) c.enqueue({ type: "reasoning-delta", id: "r", delta: "x".repeat(100) });
+          },
+          pull(c) {
+            c.error(new Error("socket hang up"));
+          },
+        }),
+      }),
+    });
+    const priced: AgentDeps = deps(model);
+    await s.t.owner`update app.run set model = 'claude-haiku-5-5' where id = ${q.runId}`;
+    await runAttempt(priced, { orgId: s.orgId, runId: q.runId }, { workerId: "test", busyWaitsMs: [] }).catch(() => {});
+    const [run] = await s.t.owner<{ usage: Record<string, number> }[]>`select usage from app.run where id = ${q.runId}`;
+    expect(run?.usage).toMatchObject({ modelCalls: 1, estimatedCalls: 1, outputTokens: 1000 });
+    expect(run?.usage.inputTokens).toBeGreaterThan(1000);
+    expect(run?.usage.costUsd).toBeGreaterThan(0);
+  });
+
+  it("a call refused before it wrote anything costs nothing", async () => {
+    const q = await ask("How did MRR change last month?");
+    const { model } = scripted([failing(401, "invalid x-api-key")]);
+    await runAttempt(deps(model), { orgId: s.orgId, runId: q.runId }, { workerId: "test" });
+    const [run] = await s.t.owner<{ usage: Record<string, number> }[]>`select usage from app.run where id = ${q.runId}`;
+    expect(run?.usage?.estimatedCalls ?? 0).toBe(0);
   });
 });
 

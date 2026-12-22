@@ -101,6 +101,12 @@ const DASHBOARD_WRAP_UP =
 /** The nudge to finish in a conversation about a dashboard: a plan is an ending too. */
 const DASHBOARD_NUDGE =
   "(OpenDash) The run needs to end now: with dashboard_plan if a dashboard was asked for and no plan is shown yet, otherwise with the answer tool, or clarify if you need the user to choose. Call one of them now.";
+/** An App half built when the analyst stopped in plain words: it goes on, with everything it had. */
+const MIDWAY = {
+  tools: ["dashboard_start", "dashboard_save"],
+  nudge:
+    "(OpenDash) That went to no one: only the answer tool's text reaches the person. If the App isn't finished, go on building it now, with your next tool call. If it is, end with the answer tool.",
+};
 
 /** Whether this conversation built a dashboard, or an earlier question in it was given the dashboard tools. */
 async function dashboardsBefore(deps: AgentDeps, run: ClaimedRun): Promise<boolean> {
@@ -356,7 +362,7 @@ export const analyst = defineAgent({
       dashboards: dashboardsGiven(attached.items),
       verified: verified.map((v) => ({ kind: "verified_query", id: v.id, version: v.version })),
       conversation,
-      ...(dashboardsHere ? { ending: { wrapUp: DASHBOARD_WRAP_UP, nudge: DASHBOARD_NUDGE } } : {}),
+      ...(dashboardsHere ? { ending: { wrapUp: DASHBOARD_WRAP_UP, nudge: DASHBOARD_NUDGE, midway: MIDWAY } } : {}),
       // A person's own run pauses at the workspace's ceiling instead of failing on a cap.
       ...(reserved
         ? {

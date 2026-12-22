@@ -676,6 +676,39 @@ describe("the analyst builds dashboards", () => {
     expect(ran?.n).toBe(2);
   });
 
+  it("told to go on when it stops in plain words midway through a build, keeps its tools, once", async () => {
+    const thread = (await ask("A bench App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Bench" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    let made = "";
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step({ type: "text", text: "Now I'll write the manifest." }),
+      async (prompt) => {
+        made = /\\?"dashboard_id\\?":\\?"([0-9a-f-]{36})/.exec(JSON.stringify(prompt))?.[1] ?? "";
+        const base = /\\?"base\\?":\\?"([^"\\]+)/.exec(JSON.stringify(prompt))?.[1] ?? "";
+        return step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base,
+            definition: { ...definition(), title: "Bench" },
+            files: { "/App.tsx": APP },
+          }),
+        );
+      },
+      // Again in plain words: now it's told to end.
+      step({ type: "text", text: "The Bench App is ready." }),
+      answered("Bench is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    expect(JSON.stringify(prompts[2])).toContain("go on building it now");
+    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    expect(JSON.stringify(prompts[4])).toContain("needs to end now");
+    expect(await outcomeOf(built.runId)).toMatchObject({ kind: "answer", status: "answered" });
+  });
+
   it("keeps an App's work when its save fails, so the next save sends only the fix", async () => {
     const thread = (await ask("A desk App for accounts")).threadId;
     const planned = await ask("Plan it", { threadId: thread });

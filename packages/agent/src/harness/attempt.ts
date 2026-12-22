@@ -77,6 +77,11 @@ export interface AttemptScope {
   steps: number;
   /** The run's step count when it was nudged, after which only a few more are left; null before. */
   nudgedAt: number | null;
+  /** The tools that ran in this attempt. */
+  ran: Set<string>;
+  /** What the last call sent, in tokens, and how many calls have ended in this pass (a call cut midway: run.ts). */
+  sent: number;
+  ended: number;
   started: number;
   log: (msg: string, fields?: Record<string, unknown>) => void;
   /** Whether the model's thinking is bound to what came before it (Claude's), so what changed leaves it out. */

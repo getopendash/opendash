@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ANSWER_RESERVE,
   type DeltaData,
+  FAST_DELTAS,
   FieldStream,
   FLUSH_MS,
   MAX_DELTAS,
@@ -188,6 +189,37 @@ describe("coalescing", () => {
     deltas.part({ type: "reasoning-delta", text: "\ude00" });
     await deltas.endCall();
     expect(written.map((w) => w.thinking)).toEqual(["ok ", "😀"]);
+  });
+
+  it("shows a long build to its end: quick at first, then once a second, the answer always quick", async () => {
+    const { deltas, written, tick } = harness();
+    const streams = (ms: number, part: () => Parameters<typeof deltas.part>[0]) => {
+      for (let t = 0; t < ms; t += 100) {
+        tick(100);
+        deltas.part(part());
+      }
+    };
+    // Eight minutes of writing, a part every tenth of a second.
+    streams(8 * 60_000, () => ({ type: "reasoning-delta", text: "x" }));
+    await settled();
+    // 200 at five a second (40 s), then one a second for the rest.
+    expect(written.length).toBeGreaterThan(FAST_DELTAS + 400);
+    expect(written.length).toBeLessThan(MAX_DELTAS - ANSWER_RESERVE);
+    const before = written.length;
+    deltas.part({ type: "tool-input-start", id: "a1", toolName: "answer" });
+    deltas.part({ type: "tool-input-delta", id: "a1", delta: '{"markdown":"' });
+    streams(2_000, () => ({ type: "tool-input-delta", id: "a1", delta: "y" }));
+    await deltas.close();
+    expect(written.length - before).toBeGreaterThanOrEqual(9);
+  });
+
+  it("says the provider is busy, before what comes next", async () => {
+    const { deltas, written, tick } = harness();
+    tick(1000);
+    deltas.part({ type: "reasoning-delta", text: "First" });
+    deltas.part({ type: "reasoning-delta", text: ", the plans" });
+    await deltas.busy();
+    expect(written).toEqual([{ thinking: "First" }, { thinking: ", the plans" }, { busy: true }]);
   });
 
   it("caps the run's deltas, counting earlier attempts', and keeps the last ones for the answer", async () => {

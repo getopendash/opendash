@@ -46,7 +46,7 @@ import {
   workedSoFar,
 } from "./attempt";
 import { systemBlocks } from "./cache";
-import { onCallEnd } from "./commit";
+import { commitCutCall, onCallEnd } from "./commit";
 import type { AgentDeps, AttemptResult } from "./deps";
 import { type Limits, limitsFor } from "./limits";
 import type { ResolvedModel } from "./model";
@@ -306,6 +306,9 @@ async function attempt(
       malformed: 0,
       steps: modelCalls,
       nudgedAt: nudged ? modelCalls : null,
+      ran: new Set(),
+      sent: 0,
+      ended: 0,
       started,
       log,
       bound: catalogModel(run.model)?.maker === "anthropic",
@@ -460,6 +463,10 @@ async function attempt(
       scope.raw = [];
       scope.returned = 0;
       let again = false;
+      // How many calls this pass has seen begin, and what the one under way has written: a call cut midway.
+      scope.ended = 0;
+      let begun = 0;
+      let written = 0;
       try {
         const result = await loop.stream({ messages, abortSignal: signal });
         for await (const part of result.fullStream) {
@@ -467,6 +474,11 @@ async function attempt(
           if (part.type === "error") throw part.error;
           if (part.type === "abort")
             throw ctl.signal.reason ?? options.signal?.reason ?? new StreamAborted(part.reason);
+          if (part.type === "start-step") {
+            begun += 1;
+            written = 0;
+          } else if (part.type === "reasoning-delta" || part.type === "text-delta") written += part.text.length;
+          else if (part.type === "tool-input-delta") written += part.delta.length;
           deltas?.part(part as StreamPart);
         }
       } catch (error) {
@@ -475,6 +487,8 @@ async function attempt(
         await Promise.allSettled([...scope.inflight]);
         const why = ctl.signal.aborted ? ctl.signal.reason : null;
         if (why instanceof FenceLost) return null;
+        // A call cut while it was writing (a Stop, its time, a stream that broke) is billed and never says for what.
+        if (begun > scope.ended && written > 0) await commitCutCall(scope, resolved, written);
         if (why instanceof RunStopped) {
           return await finish("cancelled", { kind: "no_answer", reason: "Stopped." }, "stopped");
         }
@@ -515,6 +529,7 @@ async function attempt(
           const ms = waits[busyWaits] as number;
           busyWaits += 1;
           log("model busy, waiting", { runId: run.id, ms, status: read.status });
+          await deltas?.busy();
           await pause(ms, signal);
           again = true;
         } else if (read.kind === "busy" || read.kind === "stalled") {
@@ -559,6 +574,12 @@ async function attempt(
       }
       if (scope.nudgedAt !== null || workedSoFar(scope) >= limits.wrapUpAtMs) {
         return await finish("failed", { kind: "no_answer", reason: agent.ending.stopped.unfinished }, "finished");
+      }
+      const midway = prepared.ending?.midway;
+      // Midway through something (an App half built), it's told to go on, once in the run, and keeps its tools.
+      if (midway && !scope.wrapping && midway.tools.some((t) => scope.ran.has(t))) {
+        const key = `go-on:${run.id}`;
+        if (await appendNote(deps, run, midway.nudge, { kind: "report", key })) continue;
       }
       await appendNote(deps, run, prepared.ending?.nudge ?? agent.ending.nudge);
       scope.nudgedAt = scope.steps;

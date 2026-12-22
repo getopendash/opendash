@@ -57,6 +57,7 @@ export function beforeEachStep(scope: AttemptScope) {
         scope.raw.push({ role: "user", content: wrapUp, providerOptions: NOTE_MARK });
       }
       const fit = fitted(scope.raw, scope.fixed, scope.window);
+      scope.sent = fit.tokens;
       // Folded as far as it goes, the run's own turn is still past its window: it's sent, and the provider decides.
       if (fit.tokens > scope.window.limit) {
         scope.log("over the model's window after folding", {
