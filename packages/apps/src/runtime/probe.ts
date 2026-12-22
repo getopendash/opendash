@@ -47,7 +47,9 @@ function describe(el: Element): string {
   return `<${el.tagName.toLowerCase()}${cls ? ` class="${cls}"` : ""}>${text ? ` “${text}${text.length >= 40 ? "…" : ""}”` : ""}`;
 }
 
+/** Put where it is on purpose: out of the flow, or the kit's pinned column, which other columns pass under. */
 const positioned = (el: Element) => {
+  if (el.classList.contains("od-pin")) return true;
   const p = getComputedStyle(el).position;
   return p === "absolute" || p === "fixed" || p === "sticky";
 };

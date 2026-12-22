@@ -70,7 +70,7 @@ export const Plan = z
     /** Who it's for and what they decide with it, in a line. */
     purpose: z.string().trim().min(1).max(200),
     /** What it reads: datasets (released or checked), or tables the dashboard's own SQL reads (schema.table). */
-    datasets: z.array(z.string().max(127)).max(12).default([]),
+    datasets: z.array(z.string().max(300)).max(12).default([]),
     filters: z
       .array(z.object({ id: id("f"), kind: z.enum(["period", "select"]), label }))
       .max(LIMITS.filters)
@@ -80,12 +80,12 @@ export const Plan = z
      * How it will look, in the analyst's own words: its colours, its type, how the page is laid out and the one thing
      * it's remembered by. Decided before the code, shown on the card, and what it's built from (absent on older plans).
      */
-    design: z.string().trim().min(1).max(900).optional(),
+    design: z.string().trim().min(1).max(2_000).optional(),
     /**
      * What its data can't do yet, said before Build it: "Usage isn't linked to accounts, so usage per
      * customer can't be drawn; it shows usage for all customers instead." Each a sentence.
      */
-    notes: z.array(z.string().trim().min(1).max(240)).max(8).optional(),
+    notes: z.array(z.string().trim().min(1).max(500)).max(8).optional(),
     /**
      * What the analyst took from a picture or file the person attached: its pages, each piece matched to
      * a section kind (or a custom part where none fits), its look, and what the data has, will use instead, or lacks.

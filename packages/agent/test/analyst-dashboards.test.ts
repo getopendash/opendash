@@ -759,6 +759,32 @@ describe("the analyst builds dashboards", () => {
     expect(ran?.n).toBe(2);
   });
 
+  it("saves the App it just started when the save doesn't name it, once", async () => {
+    const thread = (await ask("A shelf App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Shelf" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    const whole = { definition: { ...definition(), title: "Shelf" }, files: { "/App.tsx": APP } };
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step(call("dashboard_save", whole)),
+      // Something's saved on it now: a second save without its id is refused, never written over the first.
+      step(call("dashboard_save", { ...whole, files: { "/App.tsx": `${APP}// again\n` } })),
+      answered("Shelf is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    const started = /"dashboard_id":"([^"]+)"/.exec(lastResult(prompts[1]))?.[1];
+    expect(lastResult(prompts[2])).toContain('"saved":"draft"');
+    expect(lastResult(prompts[2])).toContain(started);
+    expect(lastResult(prompts[3])).toMatch(/already has/);
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const here = await s.tenant((tx) => dashboards.listDashboards(tx, actor, { threadId: thread }));
+    expect(here.map((d) => d.id)).toEqual([started]);
+    const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, started ?? ""));
+    expect(after?.files["/App.tsx"]).toBe(APP);
+  });
+
   it("keeps an App's work when its save fails, so the next save sends only the fix", async () => {
     const thread = (await ask("A desk App for accounts")).threadId;
     const planned = await ask("Plan it", { threadId: thread });

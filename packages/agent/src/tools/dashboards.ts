@@ -153,10 +153,12 @@ async function workingTitles(ctx: ToolContext, actor: { orgId: string; userId: s
   const mine = await ofConversation(ctx, actor);
   return ctx.deps.withTenant(ctx.run.orgId, async (tx) =>
     Promise.all(
-      mine.map(async (d) => ({
-        id: d.id,
-        title: (await dashboards.workingCopy(tx, actor, d.id))?.definition?.title ?? d.title,
-      })),
+      mine.map(async (d) => {
+        const copy = await dashboards.workingCopy(tx, actor, d.id);
+        // Empty: started from its plan, with nothing saved on it and nothing kept from a save that failed.
+        const empty = copy !== null && !copy.definition && !copy.work;
+        return { id: d.id, title: copy?.definition?.title ?? d.title, empty };
+      }),
     ),
   );
 }
@@ -342,9 +344,18 @@ export const dashboardSave = defineTool({
 
     // What the change begins from: this conversation's dashboard (its draft, or its current version) as the model saw
     // it (its base), or nothing.
-    const copy = input.dashboard_id ? await conversationCopy(ctx, actor, input.dashboard_id) : null;
+    const called = (input.definition as { title?: unknown } | undefined)?.title;
+    const same =
+      !input.dashboard_id && typeof called === "string"
+        ? (await workingTitles(ctx, actor)).find((d) => d.title === called.trim())
+        : undefined;
+    // The App just started from its plan, saved without its id: it's still empty, so there's nothing to write over,
+    // and refusing would have the whole App written a second time.
+    const named = input.dashboard_id ? input.dashboard_id : same?.empty ? same.id : null;
+    const copy = named ? await conversationCopy(ctx, actor, named) : null;
     if (copy && "error" in copy) return failed(copy.error);
-    const base = copy ? parseBase(input.base ?? "") : null;
+    const started = copy !== null && !input.dashboard_id && !copy.definition && !copy.work;
+    const base = copy ? parseBase(started ? baseOf(copy) : (input.base ?? "")) : null;
     if (copy && !base) {
       return failed(
         `Pass its base: open it with dashboard_open (dashboard_id ${copy.id}), then save your change on it.`,
@@ -359,8 +370,6 @@ export const dashboardSave = defineTool({
     }
     if (!copy) {
       // A new one: never a second of a title this conversation has (a retry after a crash, a call without its id).
-      const title = (input.definition as { title?: unknown } | undefined)?.title;
-      const same = (await workingTitles(ctx, actor)).find((d) => typeof title === "string" && d.title === title.trim());
       if (same) {
         return failed(
           `This conversation already has "${same.title}" (dashboard_id ${same.id}): open it with dashboard_open and save your change on it with its base.`,
