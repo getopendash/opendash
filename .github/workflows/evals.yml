@@ -56,7 +56,7 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::No ANTHROPIC_API_KEY here (a fork, or the secret isn't set): the PR subset wasn't asked. A maintainer runs \`pnpm evals --subset pr\`."
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.key.outputs.present == 'true'
       - uses: actions/setup-node@v4
         if: steps.key.outputs.present == 'true'
