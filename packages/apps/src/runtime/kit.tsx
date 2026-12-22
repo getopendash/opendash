@@ -338,11 +338,12 @@ export interface Column {
   linkOf?: (row: number) => { url: string; dataset: string; value: string } | null;
 }
 
+/** The most of a table its pinned cells may cover: past it, the ones that can scroll do. */
+const PIN_MOST = 0.6;
 /**
  * A sideways-scrolling table's pinned cells: shifted left by what's still to scroll, so they sit at the visible right
  * edge (sticky can't: the rows scroll on their own). `data-pinned` while something is under them.
  */
-const PIN_WIDE = 700;
 function usePinned(columns: Column[]) {
   const ref = useRef<HTMLDivElement>(null);
   const any = columns.some((c) => c.pin);
@@ -350,7 +351,9 @@ function usePinned(columns: Column[]) {
     const el = ref.current;
     if (!el || !any) return;
     const place = () => {
-      el.toggleAttribute("data-narrow", el.clientWidth < PIN_WIDE);
+      let held = 0;
+      for (const c of el.querySelectorAll<HTMLElement>(".od-th-cell.od-pin")) held += c.offsetWidth;
+      el.toggleAttribute("data-narrow", held > el.clientWidth * PIN_MOST);
       const rest = Math.max(0, el.scrollWidth - el.clientWidth - el.scrollLeft);
       el.style.setProperty("--od-pin", `${-rest}px`);
       if (rest > 0) el.setAttribute("data-pinned", "");

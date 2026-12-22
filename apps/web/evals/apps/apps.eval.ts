@@ -91,10 +91,15 @@ test.describe("work, from a piece the App drew itself", () => {
         `const [at, setAt] = useState<"q_queue" | "q_refunds">("q_queue"); const q = useQuery(at); const work = useWork(q);`,
         `import { useState } from "react";`,
       ),
-      { had: { tickets: { "5000": { note: "about the ticket" } }, refunds: { "5001": { note: "another" } } } },
+      {
+        had: { tickets: { "5000": { note: "about the ticket" } }, refunds: { "5001": { note: "another" } } },
+        slowQuery: (q) => (q === "q_refunds" ? 500 : 0),
+      },
     );
     await expect(desk.frame.getByRole("status")).toHaveText("ok: about the ticket");
     await desk.frame.getByRole("button", { name: "Refunds" }).click();
+    // Nor while the other list is still on its way: a change made then would land on a ticket.
+    await expect(desk.frame.getByRole("status")).not.toContainText("about the ticket", { timeout: 300 });
     await expect(desk.frame.getByRole("status")).toHaveText("ok: nothing");
   });
 
@@ -169,6 +174,29 @@ test.describe("the table", () => {
     await expect(card.getByLabel("Note on 5000")).toHaveValue("Refund sent");
     await page.keyboard.press("Tab");
     await expect.poll(() => desk.saved.at(-1)?.set).toEqual({ key: "5000", note: "Refund sent" });
+    // Changed back before that came home: the last word is the one kept.
+    await card.getByLabel("Note on 5000").fill("Refund held");
+    await page.keyboard.press("Tab");
+    await card.getByLabel("Note on 5000").fill("Refund sent");
+    await page.keyboard.press("Tab");
+    await expect
+      .poll(() => desk.saved.map((s) => s.set.note))
+      .toEqual([undefined, "Refund sent", "Refund held", "Refund sent"]);
+    await page.waitForTimeout(500);
+    await expect(card.getByLabel("Note on 5000")).toHaveValue("Refund sent");
+  });
+
+  test("on a phone its pinned columns scroll with the rest, and never cover the data", async ({ page }) => {
+    const desk = await openApp(page, app(`<DataGrid query="q_queue" />`), { width: 390 });
+    const cell = await desk.frame
+      .locator('.od-tr [data-od-col="Subject"], .od-tr .od-td:nth-child(2)')
+      .first()
+      .boundingBox();
+    const top = await desk.frame.evaluate(
+      ([x, y]) => document.elementFromPoint(x as number, y as number)?.closest(".od-pin") === null,
+      [(cell?.x ?? 0) + 30, (cell?.y ?? 0) + 10],
+    );
+    expect(top).toBe(true);
   });
 
   test("however many columns it has, who has a ticket stays in sight and can be set", async ({ page }) => {

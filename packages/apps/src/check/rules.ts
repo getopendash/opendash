@@ -96,7 +96,8 @@ export function importsFromApp(file: string, text: string, name: string): boolea
       n.moduleSpecifier.text === "@opendash/app" &&
       named !== undefined &&
       ts.isNamedImports(named) &&
-      named.elements.some((e) => (e.propertyName ?? e.name).text === name)
+      n.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword &&
+      named.elements.some((e) => !e.isTypeOnly && (e.propertyName ?? e.name).text === name)
     );
   });
 }

@@ -1402,7 +1402,7 @@ textarea.od-work-note {
   box-shadow: -1px 0 0 var(--separator);
 }
 .od-tr.od-selected .od-pin {
-  background: var(--accent-soft);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
 }
 .od-tr.od-clickable:hover .od-pin {
   background: var(--surface-secondary);
@@ -1410,7 +1410,7 @@ textarea.od-work-note {
 [data-pinned]:not([data-narrow]) .od-pin + .od-pin {
   box-shadow: none;
 }
-/* Pinned only where the table is wide enough to hold them beside its data: on a phone they scroll with the rest. */
+/* Pinned only where that leaves the data room: on a phone, or beside long actions, they scroll with the rest. */
 [data-narrow] .od-pin-wide {
   transform: none;
   box-shadow: none;

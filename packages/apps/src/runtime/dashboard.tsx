@@ -190,8 +190,8 @@ export function useNamedQuery(
   const last = useRef<NamedResult | null>(null);
   if (!q) return { ...empty("error", `There's no query ${queryId}.`), asked: filters };
   if (waiting) return { ...empty("ok"), query: queryId, asked: filters, record, noRecord: true };
-  // The last answer stays while the next loads, only for the same record: never one record's under another's head.
-  const kept = last.current && last.current.record === record ? last.current : null;
+  // The last answer stays while the next loads, only for the same query and record: never one's under another's head.
+  const kept = last.current?.query === queryId && last.current.record === record ? last.current : null;
   const retry = () => store.client.retry(ask);
   if (entry?.result.status === "ok") {
     const result = entry.result;
@@ -1253,7 +1253,8 @@ function WorkHistory({
               value={draft ?? w?.note ?? ""}
               onChange={(e) => setDraft(e.target.value)}
               onBlur={() => {
-                if (draft !== null && draft.trim() !== (w?.note ?? "")) save({ note: draft.trim() || null });
+                if (draft !== null && draft.trim() !== noteNow(dataset, recordKey))
+                  save({ note: draft.trim() || null });
               }}
             />
           ) : w?.note ? (
@@ -1357,6 +1358,13 @@ function rowTools(s: GridSpec, result: NamedResult, onHistory: (key: string) => 
  */
 const workKnown = new Map<string, Map<string, WorkState["work"][number]>>();
 const workHeard = new Set<() => void>();
+/** A record's change under way, by dataset and record: the next one to it waits, whichever piece makes it. */
+const workSaving = new Map<string, Promise<unknown>>();
+/** The note on its way to being kept, and the note as it will be: what a field compares with when it's left. */
+const notesSent = new Map<string, string>();
+const recordAt = (dataset: string, key: string) => `${dataset}\u0000${key}`;
+const noteNow = (dataset: string, key: string) =>
+  notesSent.get(recordAt(dataset, key)) ?? workKnown.get(dataset)?.get(key)?.note ?? "";
 const keepWork = (dataset: string, got: WorkState) => {
   const known = workKnown.get(dataset) ?? new Map<string, WorkState["work"][number]>();
   workKnown.set(dataset, known);
@@ -1432,22 +1440,31 @@ function useKeptWork(section: string, declared: NamedQuery["work"], result: Name
     };
   }, [on, keysText, store.revision, snapshot]);
   const save = async (key: string, patch: WorkChange): Promise<boolean> => {
+    const at = recordAt(dataset, key);
+    const note = "note" in patch ? (patch.note ?? "") : null;
+    if (note !== null) notesSent.set(at, note);
     setError(null);
     setSaving((now) => new Set(now).add(key));
-    try {
-      const got = await callTool<WorkState>(DASHBOARD_TOOLS.work, {
+    const before = workSaving.get(at);
+    const mine = Promise.resolve(before?.catch(() => {})).then(() =>
+      callTool<WorkState>(DASHBOARD_TOOLS.work, {
         revision: store.revision,
         section,
         keys: [key],
         set: { key, ...patch },
         ...(snapshot ? { snapshot } : {}),
-      });
-      keepWork(dataset, got);
+      }),
+    );
+    workSaving.set(at, mine);
+    try {
+      keepWork(dataset, await mine);
       return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "It wasn't saved.");
       return false;
     } finally {
+      if (workSaving.get(at) === mine) workSaving.delete(at);
+      if (note !== null && notesSent.get(at) === note) notesSent.delete(at);
       setSaving((now) => {
         const next = new Set(now);
         next.delete(key);
@@ -1554,6 +1571,7 @@ function useWorkColumns(
 } | null {
   const keyCol = result.key;
   const { state, error, saving, save: saveWork } = useKeptWork(s.id, s.work, result);
+  const dataset = datasetOf(useStore().definition.queries[s.id]);
   // A note being written, by record: kept while another field's save comes back.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   if (!s.work || !keyCol) return null;
@@ -1683,8 +1701,9 @@ function useWorkColumns(
             onBlur={() => {
               // Only what was written here: one just passed through stays as it is.
               const v = drafts[keyOf(i)]?.trim();
-              if (v !== undefined && v !== (w?.note ?? "")) save(keyOf(i), { note: v || null });
-              else setDrafts(({ [keyOf(i)]: _same, ...rest }) => rest);
+              if (v === undefined) return;
+              if (v !== noteNow(dataset, keyOf(i))) save(keyOf(i), { note: v || null });
+              else if (!saving.has(keyOf(i))) setDrafts(({ [keyOf(i)]: _same, ...rest }) => rest);
             }}
             onClick={own.onClick}
             onKeyDown={(e) => {
@@ -1925,7 +1944,7 @@ export function DataGrid(props: GridProps) {
     ...(q?.rows?.pageSizes ? { pageSizes: q.rows.pageSizes } : {}),
     ...(q?.rows?.totals ? { totals: q.rows.totals } : {}),
   };
-  return <GridSection s={{ ...declared, ...props, id: props.query }} />;
+  return <GridSection key={props.query} s={{ ...declared, ...props, id: props.query }} />;
 }
 
 /**
@@ -1942,7 +1961,7 @@ const sourceLines = new Map<string, Set<SourceLine>>();
 const isDrawn = (el: HTMLElement): boolean => {
   let at = el.parentElement;
   while (at && getComputedStyle(at).display === "contents") at = at.parentElement;
-  return !at || at.getClientRects().length > 0;
+  return !at || (at.getClientRects().length > 0 && getComputedStyle(at).visibility !== "hidden");
 };
 const settleSource = (where: string) => {
   const lines = [...(sourceLines.get(where) ?? [])].sort((a, b) =>

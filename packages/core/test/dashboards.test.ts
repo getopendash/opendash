@@ -1106,8 +1106,19 @@ describe("the render check's pictures", () => {
     await status("running");
     await keep(await saved("Mine"), 390);
     expect(await take()).toEqual([]);
+    // A measurement coming in while the run saves waits for the run first, never holding the dashboard: no deadlock.
+    const third = await saved("Three", run);
+    let coming: Promise<boolean> | undefined;
+    await s.t.owner.begin(async (own) => {
+      await own`select 1 from app.run where id = ${run} for no key update`;
+      coming = keep(third, 1280);
+      await new Promise((r) => setTimeout(r, 200));
+      await own`select 1 from app.dashboard where id = ${id} for update nowait`;
+    });
+    expect(await coming).toBe(true);
+    expect((await take()).map((p) => p.width)).toEqual([1280]);
     // Ended without having looked (stopped, timed out): the pictures go with the run.
-    await keep(await saved("Three", run), 390);
+    await keep(await saved("Four", run), 390);
     expect(await kept()).toBe(true);
     await finalizeRun(s.deps, { orgId: s.orgId, id: run, attempt: 1 } as never, "cancelled", {
       kind: "no_answer",

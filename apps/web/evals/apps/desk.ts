@@ -1,5 +1,5 @@
 import { checkParts, describeProblems } from "@opendash/apps/build";
-import type { Definition } from "@opendash/apps/dashboard";
+import { checkDefinition, type Definition } from "@opendash/apps/dashboard";
 import { bundlePath, frameDocument, runtimePath, scriptHeaders } from "@opendash/apps/frame";
 import { DASHBOARD_TOOLS, FRAME_METHODS, HOST_METHODS, type Probed, type WorkState } from "@opendash/apps/protocol";
 import { RUNTIME_HASH, RUNTIME_JS } from "@opendash/apps/runtime-bundle";
@@ -35,11 +35,15 @@ export async function openApp(
     definition?: Definition;
     /** Work kept before it opens, by dataset and record. */
     had?: Record<string, Record<string, Partial<WorkState["work"][number]>>>;
+    /** How long the source takes to answer a query, in ms. */
+    slowQuery?: (query: string) => number;
     /** How long the server takes to answer a change, in ms. */
     slow?: (set: Record<string, unknown>) => number;
   } = {},
 ): Promise<Desk> {
   const definition = opts.definition ?? manifest;
+  const checked = checkDefinition(definition);
+  if (!checked.ok) throw new Error(checked.problems.join("\n"));
   const built = await checkParts({ files, definition, catalogs });
   if (!built.ok || !built.bundle || !built.bundleHash) throw new Error(describeProblems(built, files));
   const { bundle, bundleHash } = built;
@@ -60,6 +64,8 @@ export async function openApp(
   // One reader, answered one at a time, as the worker does.
   await page.exposeFunction("__answer", async (name: string, a: Record<string, unknown>) => {
     if (name === DASHBOARD_TOOLS.query) {
+      const waits = (a.requests as { query: string }[]).map((r) => opts.slowQuery?.(r.query) ?? 0);
+      if (Math.max(...waits) > 0) await new Promise((r) => setTimeout(r, Math.max(...waits)));
       return (a.requests as { id: string; query: string; record?: string | number }[]).map((r) => ({
         id: r.id,
         status: "ok",

@@ -375,6 +375,12 @@ export async function saveRenderCheck(
   dashboardId: string,
   input: { revision: string; width: number; findings: unknown[]; unsettled?: boolean; picture?: string },
 ): Promise<boolean> {
+  // The run's row before the dashboard's, as a run's own save takes them: the other way round, the two can deadlock.
+  const [by] = await tx.execute<{ run: string | null }>(sql`
+    select undo->>'runId' as run from app.dashboard_draft
+    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and revision = ${input.revision}
+      and undo->>'after' = revision`);
+  const building = by?.run ? await holdWorking(tx, actor.orgId, by.run) : false;
   await editable(tx, actor, dashboardId);
   const width = Math.round(input.width);
   if (!Number.isFinite(width) || width < 200 || width > 4000) return false;
@@ -390,11 +396,6 @@ export async function saveRenderCheck(
   // Read and written under the draft's row lock, only while it still holds this revision, and only by whoever saved
   // it: the check runs that person's code, and what it measured is kept where they read it. Measured in someone else's
   // browser, it could carry what that person's own data drew back to the code's author.
-  const [by] = await tx.execute<{ run: string | null }>(sql`
-    select undo->>'runId' as run from app.dashboard_draft
-    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and revision = ${input.revision}
-      and undo->>'after' = revision`);
-  const building = by?.run ? await holdWorking(tx, actor.orgId, by.run) : false;
   const [draft] = await tx.execute<{ check: StoredCheck | null; run: string | null }>(sql`
     select r.render_check as check, r.undo->>'runId' as run
     from app.dashboard_draft r
@@ -434,7 +435,8 @@ export async function renderCheckOf(tx: TenantTx, actor: Actor, dashboardId: str
 
 /**
  * Whether a run is working (this attempt of it, when given), its row held until this transaction ends: a run's end
- * waits for it, so nothing is kept for a run that's over. Taken before the draft's row, as a run's own writes do.
+ * waits for it, so nothing is kept for a run that's over. Taken before the dashboard's row and the draft's, as a run's
+ * own writes take them.
  */
 async function holdWorking(tx: TenantTx, orgId: string, runId: string, attempt?: number): Promise<boolean> {
   const [row] = await tx.execute(sql`
@@ -454,8 +456,9 @@ export async function takeRenderPictures(
   dashboardId: string,
   run: { id: string; attempt: number },
 ): Promise<RenderPicture[]> {
+  const working = await holdWorking(tx, actor.orgId, run.id, run.attempt);
   await editable(tx, actor, dashboardId);
-  if (!(await holdWorking(tx, actor.orgId, run.id, run.attempt))) return [];
+  if (!working) return [];
   const [row] = await tx.execute<{ check: StoredCheck | null }>(sql`
     select render_check as check from app.dashboard_draft
     where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and render_check ? 'pictures'
