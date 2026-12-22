@@ -298,6 +298,14 @@ export async function checkParts(input: {
   const bundled = await bundle(input.files);
   errors.push(...(bundled.ok ? [] : bundled.errors));
   errors.push(...typecheck(input.files, idsDts(input.definition, input.catalogs)));
+  // Work asked of queries that declare none answers nothing: said here, before anyone meets a button that does nothing.
+  const works = Object.entries(input.files).find(([, text]) => /\buseWork\s*\(/.test(text));
+  if (works && !Object.values(input.definition.queries).some((q) => q.work)) {
+    errors.push({
+      file: works[0],
+      message: 'It calls useWork, and no query in the manifest declares "work" ({ "statuses": [...] }, with a "key").',
+    });
+  }
   const code = bundled.ok ? bundled.code : undefined;
   if (code && code.length > LIMITS.bundleBytes) {
     errors.push({

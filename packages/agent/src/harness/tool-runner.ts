@@ -149,6 +149,7 @@ export function ledgeredTools(scope: AttemptScope): Record<string, Tool> {
           queryRunId: out.queryRunId ?? null,
           ...(summary ? { summary } : {}),
         });
+        if (out.pictures?.length) scope.pictures.push(...out.pictures);
         return value;
       } catch (error) {
         if (error instanceof FenceLost) throw error;

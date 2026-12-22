@@ -5,7 +5,7 @@
  */
 import { type ClaimedRun, FenceLost } from "@opendash/core";
 import type { ModelMessage, SystemModelMessage } from "ai";
-import type { AgentTool, RunState, ToolContext } from "../tools/types";
+import type { AgentTool, RunState, ToolContext, ToolResult } from "../tools/types";
 import type { AgentBudget, AgentDefinition, PreparedRun } from "./agent";
 import type { AgentDeps } from "./deps";
 import type { Limits } from "./limits";
@@ -71,6 +71,8 @@ export interface AttemptScope {
   returned: number;
   /** Calls whose input code repaired before they ran (repair.ts), by call id: what it fixed. */
   repaired: Map<string, Repair[]>;
+  /** Pictures the tools of the last step gave (tools/types.ts), sent before the next call, then only in its messages. */
+  pictures: NonNullable<ToolResult["pictures"]>;
   /** Model calls in a row whose every tool call was malformed. */
   malformed: number;
   /** Model calls this run has made, across its passes and attempts: its step budget is the run's. */

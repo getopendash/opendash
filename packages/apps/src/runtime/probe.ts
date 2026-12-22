@@ -111,6 +111,26 @@ export function probe(
     if (out.filter((f) => f.kind === "overlap").length >= 5) break;
   }
 
+  // A table's words cut short: "Export to CSV…" on most rows says nothing. By column, once each.
+  const cut = new Map<string, { cut: number; rows: number }>();
+  for (const cell of root.querySelectorAll<HTMLElement>("[data-od-cell][data-od-col]")) {
+    const box = cell.getBoundingClientRect();
+    if (!box.width || !(cell.textContent ?? "").trim()) continue;
+    const name = cell.dataset.odCol as string;
+    const had = cut.get(name) ?? { cut: 0, rows: 0 };
+    had.rows += 1;
+    // Its last word gone still reads; a fifth of it gone doesn't.
+    if (cell.scrollWidth > cell.clientWidth * 1.2) had.cut += 1;
+    cut.set(name, had);
+  }
+  for (const [name, c] of cut) {
+    if (c.cut < 3 || c.cut * 2 < c.rows) continue;
+    out.push({
+      kind: "clipped",
+      message: `The table's "${name}" is cut short ${at} on ${c.cut} of the ${c.rows} rows shown: show fewer columns, or put those words on a line of their own.`,
+    });
+  }
+
   // Cut off: a box that hides overflow and has more than it shows, without saying so with an ellipsis or a scroll.
   for (const el of elements) {
     if (out.filter((f) => f.kind === "clipped").length >= 5) break;

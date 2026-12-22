@@ -288,7 +288,13 @@ export function DashboardHost({
               ...(typeof a.snapshot === "string" ? { snapshot: a.snapshot } : {}),
               ...(typeof a.history === "string" && a.history.length <= 200 ? { history: a.history } : {}),
             });
-            post({ jsonrpc: "2.0", id: m.id, result });
+            // A hidden copy is measured and photographed for the analyst: it shows the App's own buttons, never what
+            // colleagues wrote on a record or who they are.
+            post({
+              jsonrpc: "2.0",
+              id: m.id,
+              result: probeRef.current ? { ...result, work: [], people: [], me: null, history: [] } : result,
+            });
           } catch (error) {
             post({
               jsonrpc: "2.0",

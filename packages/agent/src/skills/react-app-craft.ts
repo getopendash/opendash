@@ -10,7 +10,7 @@ import type { BuiltinSkill } from "./index";
 export const reactAppCraft: BuiltinSkill = {
   name: "react-app-craft",
   title: "React App craft",
-  version: 6,
+  version: 7,
   description:
     "Writing or changing an App's code: its files, responsive layout, states, accessibility, and the @opendash/app API",
   body: `## Files
@@ -48,8 +48,9 @@ The App is yours: its layout, its screens, its rows and panels, its words, its l
 - A control for one of the App's filters: \`<Filter id="f_period" />\` (a date range with presets and a calendar; a select's searchable picker), or \`<Filters />\` for all of them in one compact row. Use these instead of a \`<select>\` or date input of your own.
 - A choice of the App's own: \`<Picker>\` (searchable, one or several: an autocomplete when there are many), \`<Select>\` for a short list, \`<Segmented>\` for two to five side by side, \`<Search>\` for a search field, \`<Tabs>\` for views under a header. Use them where you'd otherwise hand-make the same control.
 - \`<DataGrid query>\` where people need a spreadsheet's power over many records (sort any column, filter, page, totals, row actions). A list you designed for the job (a call queue, a ranked list with the reason on each row) stays your own markup.
+- \`useWork(q)\` where they work on records (take one, move it on, leave a note): it's data and a way to change it, with no look, so the button, the card or the row is yours. A change is saved from a press only; show the buttons when \`work.canWork\`, and what's kept to everyone.
 - \`<Chart>\` for a chart; \`<Value>\` for every figure from the data.
-- \`<Source query="q_…" />\` under a piece you draw yourself from a query (a row of stats, a list of your own): a quiet line saying where its numbers come from ("Warehouse · Accounts", "Fullstory · Checkout funnel"). \`<Chart>\` and \`<DataGrid>\` say it under themselves already. Every piece that shows data says where it comes from.
+- \`<Source query="q_…" />\` under a piece you draw yourself from a query (a row of stats, a list of your own): a quiet line saying where its numbers come from ("Warehouse · Accounts", "Fullstory · Checkout funnel"). \`<Chart>\` and \`<DataGrid>\` say it under themselves already. The same source is said once on a page, under the last piece that reads it.
 
 ## States, in every piece that reads a query
 

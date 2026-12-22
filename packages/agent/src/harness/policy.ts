@@ -37,6 +37,19 @@ export function beforeEachStep(scope: AttemptScope) {
             )
           : added),
       );
+      // Pictures a tool of that step gave (its App as it looks): after the results, as something OpenDash shows it. They
+      // aren't in the ledger, so a later attempt or turn goes on without them, and without thinking that came after.
+      if (scope.pictures.length) {
+        const shown = scope.pictures.splice(0);
+        scope.raw.push({
+          role: "user",
+          content: shown.flatMap((p) => [
+            { type: "text" as const, text: p.of },
+            { type: "image" as const, image: p.data, mediaType: p.mediaType },
+          ]),
+          providerOptions: NOTE_MARK,
+        });
+      }
       // What the asker sent meanwhile, read before the next call: their message after the step it came in. Not while
       // wrapping up, when the model may only answer: it waits, and is the next run's question.
       if (!scope.wrapping && scope.agent.kind === "interactive") {

@@ -315,8 +315,9 @@ export function ChartView({
 
 // ---- tables: a page of rows the server sorted, virtualized ------------------------------------------------------
 
-/** Past this the table scrolls sideways: each column's width, or 100px for one that grows (12px gaps, 12px insets). */
-const minWidth = (columns: { width?: number }[]) => columns.reduce((w, c) => w + (c.width ?? 100) + 12, 24);
+/** Past this the table scrolls sideways: the least each column needs (12px gaps, 12px insets). */
+const minWidth = (columns: Column[], fit: Map<string, Fit>) =>
+  columns.reduce((w, c) => w + (c.width ?? fit.get(c.key)?.min ?? 100) + 12, 24);
 
 export interface Column {
   key: string;
@@ -326,6 +327,8 @@ export interface Column {
   /** A pill's meaning by value: its tone, with its words (never colour alone). */
   tones?: Record<string, "good" | "warn" | "bad" | "neutral">;
   width?: number;
+  /** How much room it takes when its values can't say (a control's). */
+  room?: Fit;
   align?: "left" | "right";
   /** A control drawn in the cell instead of its value (a worked-in list's owner, status, note). */
   render?: (row: number) => ReactNode;
@@ -382,6 +385,72 @@ const toneOf = (v: unknown) => {
   for (const ch of String(v)) h = (h * 31 + ch.charCodeAt(0)) | 0;
   return (Math.abs(h) % 6) + 1;
 };
+
+/** A column's room: the least it takes, what it would like, and whether it takes what's left over. */
+export interface Fit {
+  min: number;
+  want: number;
+  grows: boolean;
+}
+/** A character of the table's text, about, and the most and least a column asks for. */
+const CHAR = 7;
+const ROOM_MIN = 44;
+const ROOM_MAX = 420;
+/** Text wider than this gives way first when the table is narrow, and takes the room that's left when it's wide. */
+const GROWS_FROM = 220;
+/** The least it gives way to: about the first five words. */
+const GROWS_MIN = 180;
+
+/**
+ * How much room each column needs, by what it holds: its name and all but its longest few values. Columns of one width
+ * cut a subject to three words beside a column of dates half empty. Measured in characters, not drawn text, so every
+ * row's grid (each its own) agrees.
+ */
+export function roomFor(columns: Column[], result: Result, filters = false): Map<string, Fit> {
+  const out = new Map<string, Fit>();
+  for (const c of columns) {
+    if (c.room) {
+      out.set(c.key, c.room);
+      continue;
+    }
+    const col = result.col(c.key);
+    const n = Math.min(result.rowCount, 200);
+    const said: number[] = [];
+    const plain =
+      c.format === "bar" || c.format === "badge" || c.format === "person" || c.format === "dots" ? "text" : c.format;
+    for (let i = 0; i < n; i++) said.push(format(col[i], plain ?? "text").length);
+    said.sort((a, b) => a - b);
+    const long = said[Math.max(0, Math.ceil(said.length * 0.95) - 1)] ?? 0;
+    const around = c.format === "badge" ? 26 : c.format === "person" ? 30 : 4;
+    const value = c.format === "bar" ? 130 : c.format === "dots" ? 12 * 12 : long * CHAR + around;
+    // Its name: sorted (an arrow) and filtered (a funnel) beside it.
+    const name = c.label.length * 6.6 + 14 + (filters ? 20 : 0);
+    const want = Math.round(Math.min(ROOM_MAX, Math.max(ROOM_MIN, value, name)));
+    const grows =
+      !isNumeric(c) && c.format !== "bar" && c.format !== "dots" && c.format !== "badge" && want > GROWS_FROM;
+    out.set(c.key, { min: grows ? Math.max(GROWS_MIN, Math.round(name)) : want, want, grows });
+  }
+  // Something takes the room that's left, or the last column stands away from the edge: the widest words do.
+  if (columns.length && ![...out.values()].some((f) => f.grows)) {
+    const words = columns.filter((c) => !isNumeric(c) && !c.width && !c.pin);
+    for (const c of words.length ? words : columns.filter((x) => !x.width)) {
+      const f = out.get(c.key);
+      if (f) out.set(c.key, { ...f, grows: true });
+    }
+  }
+  return out;
+}
+
+/** The grid a row is laid out on: a person's own width as set, a short column as it needs, words by their share. */
+const templateOf = (columns: Column[], fit: Map<string, Fit>) =>
+  columns
+    .map((c) => {
+      if (c.width) return `${c.width}px`;
+      const f = fit.get(c.key);
+      if (!f) return "minmax(0,1fr)";
+      return f.grows ? `minmax(${f.min}px,${f.want}fr)` : `${f.want}px`;
+    })
+    .join(" ");
 
 /** A cell as its column draws it: a bar against the page's largest, a tag, or its value formatted. */
 function Cell({ column, value, max, row }: { column: Column; value: unknown; max: number; row: number }) {
@@ -493,9 +562,11 @@ function Rows({
   onRow,
   selected = null,
   rowHeight = ROW,
+  template,
 }: {
   result: Result;
   columns: Column[];
+  template: string;
   height: number;
   onRow?: (row: Record<string, unknown>, i: number) => void;
   selected?: number | null;
@@ -506,7 +577,6 @@ function Rows({
   const visible = Math.ceil(height / rowHeight) + 8;
   const start = Math.max(0, Math.floor(top / rowHeight) - 4);
   const end = Math.min(n, start + visible);
-  const template = columns.map((c) => (c.width ? `${c.width}px` : "minmax(0,1fr)")).join(" ");
   const cols = useMemo(() => columns.map((c) => result.col(c.key)), [result, columns]);
   // A bar column's largest on this page: its bars are drawn against it.
   const maxes = useMemo(
@@ -531,7 +601,13 @@ function Rows({
         onKeyDown={onRow ? (e) => (e.key === "Enter" || e.key === " ") && onRow(result.rows[i] ?? {}, i) : undefined}
       >
         {columns.map((c, j) => (
-          <span key={c.key} className={cx("od-td", isNumeric(c) && "num", c.pin && "od-pin")} data-od-cell="">
+          <span
+            key={c.key}
+            className={cx("od-td", isNumeric(c) && "num", c.pin && "od-pin")}
+            data-od-cell=""
+            data-od-col={c.label || undefined}
+            title={!c.render && typeof cols[j]?.[i] === "string" ? String(cols[j]?.[i]) : undefined}
+          >
             <Cell column={c} value={cols[j]?.[i]} max={maxes[j] ?? 0} row={i} />
           </span>
         ))}
@@ -556,8 +632,10 @@ function Head({
   onSort,
   filtering,
   onResize,
+  template,
 }: {
   columns: Column[];
+  template: string;
   sort?: string;
   onSort?: (key: string) => void;
   /** Columns that filter: which have a condition now, and which one's filter is open. */
@@ -565,7 +643,6 @@ function Head({
   /** A column's width set by its edge (null: back to the width it was given). */
   onResize?(key: string, width: number | null): void;
 }) {
-  const template = columns.map((c) => (c.width ? `${c.width}px` : "minmax(0,1fr)")).join(" ");
   return (
     <div className="od-thead" style={{ gridTemplateColumns: template }}>
       {columns.map((c) => {
@@ -736,14 +813,30 @@ export function Table({
     () => given.map((c) => (widths[c.key] ? { ...c, width: widths[c.key] } : c)),
     [given, widths],
   );
-  const template = columns.map((c) => (c.width ? `${c.width}px` : "minmax(0,1fr)")).join(" ");
+  // The room each column needs, by what this page holds; it never shrinks as pages turn, so columns don't jump.
+  const roomy = useRef(new Map<string, Fit>());
+  const filters = Boolean(filtering);
+  const shape = given.map((c) => `${c.key}\u0000${c.label}\u0000${c.format ?? ""}`).join("\u0001");
+  // Its rows are the same while `col` is: the answer around them is a new object at every draw.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: worked out again for other rows or other columns only
+  const fit = useMemo(() => {
+    const now = roomFor(given, result, filters);
+    for (const [key, f] of now) {
+      const had = roomy.current.get(key);
+      if (had && had.want > f.want) now.set(key, had);
+    }
+    roomy.current = now;
+    return now;
+  }, [shape, result.col, result.rowCount, filters]);
+  const template = templateOf(columns, fit);
   const scroller = usePinned(columns);
   return (
     <div className={cx("od-table", compact && "od-compact")}>
       <div className="od-tscroll" data-od-scroll="" ref={scroller}>
-        <div style={{ minWidth: minWidth(columns) }}>
+        <div style={{ minWidth: minWidth(columns, fit) }}>
           <Head
             columns={columns}
+            template={template}
             onResize={(key, width) =>
               setWidths((w) => {
                 const next = { ...w };
@@ -765,6 +858,7 @@ export function Table({
             <Rows
               result={result}
               columns={columns}
+              template={template}
               height={Math.min(height, Math.max(result.rowCount, 1) * rowHeight)}
               {...(onRow ? { onRow } : {})}
               selected={selected ?? null}

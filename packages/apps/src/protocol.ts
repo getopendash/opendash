@@ -255,6 +255,8 @@ export interface WorkState {
   }[];
   people: { id: string; name: string }[];
   canWork: boolean;
+  /** The person looking, as one of `people`: what "I'll take it" gives a record to. */
+  me?: string | null;
   /** Asked with `history`: that record's changes, newest first. */
   history?: { field: "owner" | "status" | "note" | "follow_up"; value: string | null; by: string | null; at: string }[];
 }
@@ -383,4 +385,12 @@ export interface Probed {
   findings: { kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "speed"; message: string }[];
   /** The answers hadn't all settled when it measured (it waited as long as it could). */
   unsettled?: boolean;
+  /** The page as it looks there, as a JPEG data URL: what the analyst sees of its own App (runtime/picture.ts). */
+  picture?: string;
 }
+
+/** The widths whose picture the analyst is shown: the whole page, and a phone's. */
+export const PICTURE_WIDTHS: readonly number[] = [1280, 390];
+/** The longest picture kept, as base64: a page's worth of text at the size it's drawn is about half of it. */
+export const MAX_PICTURE = 600_000;
+export const PICTURE_PREFIX = "data:image/jpeg;base64,";

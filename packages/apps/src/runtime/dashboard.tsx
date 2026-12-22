@@ -15,6 +15,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -40,7 +41,7 @@ import {
   type SummaryState,
   type WorkState,
 } from "../protocol";
-import { callTool, notify } from "./bridge";
+import { callTool, notify, pressedJustNow } from "./bridge";
 import { type ChartInput, drawChart, human, Palette } from "./charts";
 import { DateRange, InlineLabels, ValuePicker } from "./controls";
 import {
@@ -129,6 +130,8 @@ const useStore = () => {
  * answer loads, or after it failed, the last answer stays (stale), with why the newer one failed and a way to try again.
  */
 export type NamedResult = Result & {
+  /** The query this answers: what work on its records is asked for by. */
+  query?: string;
   previous?: Result;
   /** The filters this answer was asked with: what a click on one of its numbers opens. */
   asked: Values;
@@ -185,7 +188,7 @@ export function useNamedQuery(
   useHold(store.client, waiting || !q ? null : ask);
   const last = useRef<NamedResult | null>(null);
   if (!q) return { ...empty("error", `There's no query ${queryId}.`), asked: filters };
-  if (waiting) return { ...empty("ok"), asked: filters, record, noRecord: true };
+  if (waiting) return { ...empty("ok"), query: queryId, asked: filters, record, noRecord: true };
   // The last answer stays while the next loads, only for the same record: never one record's under another's head.
   const kept = last.current && last.current.record === record ? last.current : null;
   const retry = () => store.client.retry(ask);
@@ -193,6 +196,7 @@ export function useNamedQuery(
     const result = entry.result;
     const shown: NamedResult = {
       ...result,
+      query: queryId,
       // Each of its cells carries what opens the rows behind it, for Value.
       cell: openingCells(result, queryId, groupsOf(q), filters),
       ...(entry.previous ? { previous: entry.previous } : {}),
@@ -211,9 +215,11 @@ export function useNamedQuery(
     if (service) last.current = null;
     return kept && !service
       ? { ...kept, stale: true, failed: why, retry }
-      : { ...entry.result, asked: filters, record, retry };
+      : { ...entry.result, query: queryId, asked: filters, record, retry };
   }
-  return kept ? { ...kept, status: "loading", stale: true } : { ...empty("loading"), asked: filters, record };
+  return kept
+    ? { ...kept, status: "loading", stale: true }
+    : { ...empty("loading"), query: queryId, asked: filters, record };
 }
 
 /**
@@ -809,7 +815,7 @@ function GridSection({ s }: { s: GridSpec }) {
     };
   });
   // A worked-in list: its records' owner, status, follow-up and note, drawn after its own columns.
-  const work = useWork(s, result);
+  const work = useWorkColumns(s, result, grid.selected?.index ?? null);
   // A worked record's history, opened from its row's ⋯.
   const [historyKey, setHistoryKey] = useState<string | null>(null);
   if (work) {
@@ -859,8 +865,8 @@ function GridSection({ s }: { s: GridSpec }) {
   ) : null;
   return (
     <StateFrame kind="grid" query={s.query} result={result} emptyShown={where.length > 0}>
-      <div className="od-grid-bar">
-        <div className="od-chips">
+      {where.length ? (
+        <div className="od-grid-bar od-chips">
           {where.map((c, i) => (
             <button
               // biome-ignore lint/suspicious/noArrayIndexKey: a condition is its place in the list
@@ -879,14 +885,20 @@ function GridSection({ s }: { s: GridSpec }) {
             </button>
           ) : null}
         </div>
-      </div>
+      ) : null}
       {workError ? (
         <p className="od-work-error" role="status">
           {workError}
         </p>
       ) : null}
       {historyKey && s.work ? (
-        <WorkHistory s={s} result={result} recordKey={historyKey} onClose={() => setHistoryKey(null)} />
+        <WorkHistory
+          s={s}
+          result={result}
+          recordKey={historyKey}
+          onClose={() => setHistoryKey(null)}
+          onSave={(key, patch) => work?.save(key, patch) ?? Promise.resolve(false)}
+        />
       ) : null}
       <Table
         result={result}
@@ -1124,19 +1136,36 @@ function WorkHistory({
   result,
   recordKey,
   onClose,
+  onSave,
 }: {
   s: GridSpec;
   result: NamedResult;
   recordKey: string;
   onClose: () => void;
+  onSave: (key: string, patch: WorkChange) => Promise<boolean>;
 }) {
   const store = useStore();
   const [state, setState] = useState<WorkState | null>(null);
+  const [saves, setSaves] = useState(0);
+  // Its note as it's being written: the kept one until then.
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = (patch: WorkChange) =>
+    void onSave(recordKey, patch).then((ok) => {
+      if (!ok) return;
+      setDraft(null);
+      setSaves((n) => n + 1);
+    });
   const [error, setError] = useState<string | null>(null);
   const snapshot = result.service?.snapshot;
+  // Another record starts from nothing; the same one, saved, keeps what it shows while its history is read again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the record changes
+  useEffect(() => {
+    setState(null);
+    setDraft(null);
+  }, [recordKey]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again after each save
   useEffect(() => {
     let stopped = false;
-    setState(null);
     callTool<WorkState>(DASHBOARD_TOOLS.work, {
       revision: store.revision,
       section: s.id,
@@ -1153,7 +1182,7 @@ function WorkHistory({
     return () => {
       stopped = true;
     };
-  }, [recordKey, store.revision, s.id, snapshot]);
+  }, [recordKey, store.revision, s.id, snapshot, saves]);
   const people = new Map((state?.people ?? []).map((p) => [p.id, p.name]));
   const w = state?.work.find((x) => x.key === recordKey);
   const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -1198,10 +1227,39 @@ function WorkHistory({
             </div>
             <div>
               <dt>Follow up</dt>
-              <dd>{w?.followUp ? day(`${w.followUp}T12:00:00Z`) : "None"}</dd>
+              <dd>
+                {state.canWork ? (
+                  <input
+                    type="date"
+                    className="od-work-date"
+                    aria-label={`Follow up on ${recordKey}`}
+                    value={w?.followUp ?? ""}
+                    onChange={(e) => save({ followUp: e.target.value || null })}
+                  />
+                ) : w?.followUp ? (
+                  day(`${w.followUp}T12:00:00Z`)
+                ) : (
+                  "None"
+                )}
+              </dd>
             </div>
           </dl>
-          {w?.note ? <p className="od-work-card-note">{w.note}</p> : null}
+          {state.canWork ? (
+            <textarea
+              className="od-work-card-note"
+              rows={2}
+              aria-label={`Note on ${recordKey}`}
+              placeholder="Add a note"
+              maxLength={2000}
+              value={draft ?? w?.note ?? ""}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => {
+                if (draft !== null && draft.trim() !== (w?.note ?? "")) save({ note: draft.trim() || null });
+              }}
+            />
+          ) : w?.note ? (
+            <p className="od-work-card-note">{w.note}</p>
+          ) : null}
           <ol className="od-work-card-history">
             {(state.history ?? []).map((h, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a history's place is its key
@@ -1264,7 +1322,7 @@ function rowTools(s: GridSpec, result: NamedResult, onHistory: (key: string) => 
             <button
               type="button"
               className="od-work-more"
-              aria-label={`History of ${key}`}
+              aria-label={`Note, follow-up and history of ${key}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onHistory(String(key));
@@ -1294,16 +1352,36 @@ function rowTools(s: GridSpec, result: NamedResult, onHistory: (key: string) => 
   };
 }
 
+/** What a save says to every other piece showing the same records: a card and a list never disagree. */
+const workHeard = new Set<(kept: { dataset: string; from: object; got: WorkState }) => void>();
+
+/** What changes on a record: only what's given; null clears it. */
+export type WorkChange = {
+  ownerId?: string | null;
+  status?: string | null;
+  followUp?: string | null;
+  note?: string | null;
+};
+
 /**
- * A worked-in list's records: read for the keys shown, changed one at a time (each change saved at once), and drawn
- * as four columns (owner, status, follow-up, note) and an Ask. Someone who only reads sees the work, unchanged.
+ * The work on the records an answer shows (owner, status, follow-up, note): read for its keys, changed one record at a
+ * time, each change saved at once. The server holds every request to the query's own declaration, the reader's rights
+ * and the rows they were shown; nothing here decides who may write.
  */
-function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: string | null } | null {
+function useKeptWork(section: string, declared: NamedQuery["work"], result: NamedResult) {
   const store = useStore();
+  const q = store.definition.queries[section];
+  const dataset = q ? `${q.source.connection}\u0000${q.source.dataset}` : "";
   const keyCol = result.key;
   const keys =
-    s.work && keyCol && result.status === "ok" ? result.rows.map((r) => String(r[keyCol] ?? "")).filter(Boolean) : [];
+    declared && keyCol && result.status !== "error"
+      ? result.rows
+          .map((r) => String(r[keyCol] ?? ""))
+          .filter(Boolean)
+          .slice(0, WORK_KEYS)
+      : [];
   const keysText = keys.join("\u0001");
+  const snapshot = result.service?.snapshot;
   const [state, setState] = useState<WorkState | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The rows on screen now: an answer for other rows (a page left, a save that came back late) isn't shown here.
@@ -1311,17 +1389,16 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
   shown.current = keysText;
   // A record being saved: its controls wait, so two changes to it never cross.
   const [saving, setSaving] = useState<Set<string>>(new Set());
-  // A note being written, by record: kept while another field's save comes back.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const self = useRef({}).current;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again when the keys shown change
   useEffect(() => {
-    if (!s.work || !keys.length) return;
+    if (!declared || !keys.length) return;
     let stopped = false;
     callTool<WorkState>(DASHBOARD_TOOLS.work, {
       revision: store.revision,
-      section: s.id,
+      section,
       keys,
-      ...(result.service?.snapshot ? { snapshot: result.service.snapshot } : {}),
+      ...(snapshot ? { snapshot } : {}),
     })
       .then((got) => {
         if (stopped) return;
@@ -1334,40 +1411,150 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
     return () => {
       stopped = true;
     };
-  }, [keysText, store.revision]);
+  }, [keysText, store.revision, snapshot]);
+  // Another piece saved a record this one shows too: the same words here, without asking again.
+  useEffect(() => {
+    const heard = (m: { dataset: string; from: object; got: WorkState }) => {
+      if (m.from === self || m.dataset !== dataset) return;
+      const mine = new Set(shown.current.split("\u0001"));
+      const news = m.got.work.filter((w) => mine.has(w.key));
+      if (!news.length) return;
+      const said = new Set(news.map((w) => w.key));
+      setState((now) => (now ? { ...now, work: [...now.work.filter((w) => !said.has(w.key)), ...news] } : now));
+    };
+    workHeard.add(heard);
+    return () => {
+      workHeard.delete(heard);
+    };
+  }, [dataset, self]);
+  const save = async (key: string, patch: WorkChange): Promise<boolean> => {
+    const at = keysText;
+    setError(null);
+    setSaving((now) => new Set(now).add(key));
+    try {
+      const got = await callTool<WorkState>(DASHBOARD_TOOLS.work, {
+        revision: store.revision,
+        section,
+        keys,
+        set: { key, ...patch },
+        ...(snapshot ? { snapshot } : {}),
+      });
+      if (shown.current === at) setState(got);
+      for (const heard of workHeard) heard({ dataset, from: self, got });
+      return true;
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "It wasn't saved.");
+      return false;
+    } finally {
+      setSaving((now) => {
+        const next = new Set(now);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+  return { keys, state, error, setError, saving, save };
+}
+
+/** Records one answer asks work for at once (the server's own limit). */
+const WORK_KEYS = 200;
+
+/**
+ * Work on an answer's records, for a piece an App draws itself (an App's primitive): who has each, where it stands, its
+ * follow-up and note, and how to change them, as the query declares (`work`). `set` saves only from something the
+ * person just did (a press, a key): a page never writes as it opens. That keeps an App honest, it isn't what guards
+ * the record: the server is (its rights, its rows, its rate).
+ */
+export function useWork(result: NamedResult) {
+  const store = useStore();
+  const section = result.query ?? "";
+  const q = store.definition.queries[section];
+  const declared = q?.work;
+  const kept = useKeptWork(section, declared, result);
+  const { state, error, saving } = kept;
+  const people = state?.people ?? [];
+  const byKey = new Map((state?.work ?? []).map((w) => [w.key, w]));
+  const nameOf = (id: string | null | undefined) => (id ? (people.find((p) => p.id === id)?.name ?? "Someone") : null);
+  const missing = !declared ? `The query ${section} doesn't declare "work".` : null;
+  const status: "loading" | "ok" | "error" =
+    missing || (error && !state) ? "error" : state || !kept.keys.length ? "ok" : "loading";
+  return {
+    status,
+    error: missing ?? error,
+    canWork: Boolean(state?.canWork),
+    me: state?.me ?? null,
+    people,
+    statuses: declared?.statuses ?? [],
+    of: (key: string | number | null | undefined) => {
+      const w = byKey.get(String(key ?? ""));
+      return {
+        ownerId: w?.ownerId ?? null,
+        owner: nameOf(w?.ownerId),
+        status: w?.status ?? null,
+        followUp: w?.followUp ?? null,
+        note: w?.note ?? null,
+        updatedAt: w?.updatedAt ?? null,
+        updatedBy: nameOf(w?.updatedBy),
+      };
+    },
+    saving: (key: string | number | null | undefined) => saving.has(String(key ?? "")),
+    set: async (key: string | number, change: WorkChange): Promise<boolean> => {
+      if (!pressedJustNow()) {
+        kept.setError("A change is saved from something you press, never by itself.");
+        return false;
+      }
+      return kept.save(String(key), change);
+    },
+    /** The query's declared actions: each is confirmed on OpenDash's own dialog before anything is sent. */
+    actions: (q?.actions ?? []).map((a) => ({ id: a.id, label: a.label })),
+    act: (key: string | number, action: string) => {
+      if (!pressedJustNow() || !q?.actions?.some((a) => a.id === action)) return;
+      notify(FRAME_METHODS.act, {
+        section,
+        action,
+        key,
+        ...(result.service?.snapshot ? { snapshot: result.service.snapshot } : {}),
+      } satisfies RowAction);
+    },
+    /** Opens the analyst on this record, for a question about it. */
+    ask: (key: string | number) => {
+      if (pressedJustNow()) notify(FRAME_METHODS.section, { section, action: "ask", record: String(key) });
+    },
+  };
+}
+
+/**
+ * The columns a worked-in list adds to its table, and an Ask. A row reads as words until it's the one picked (`at`):
+ * then its owner, status, follow-up and note are controls. A page of open controls read as a form, not a list. Someone
+ * who only reads sees the words. Follow-ups and notes have a column once a record shown has one: until then they're
+ * written from the row's ⋯, and the room is the data's.
+ */
+function useWorkColumns(
+  s: GridSpec,
+  result: NamedResult,
+  at: number | null,
+): {
+  columns: Column[];
+  error: string | null;
+  save: (key: string, patch: WorkChange) => Promise<boolean>;
+} | null {
+  const keyCol = result.key;
+  const { state, error, saving, save: saveWork } = useKeptWork(s.id, s.work, result);
+  // A note being written, by record: kept while another field's save comes back.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   if (!s.work || !keyCol) return null;
   const byKey = new Map((state?.work ?? []).map((w) => [w.key, w]));
   const people = new Map((state?.people ?? []).map((p) => [p.id, p.name]));
   const can = Boolean(state?.canWork);
-  const save = (key: string, patch: Record<string, string | null>) => {
-    const at = keysText;
-    setError(null);
-    setSaving((now) => new Set(now).add(key));
-    callTool<WorkState>(DASHBOARD_TOOLS.work, {
-      revision: store.revision,
-      section: s.id,
-      keys,
-      set: { key, ...patch },
-      ...(result.service?.snapshot ? { snapshot: result.service.snapshot } : {}),
-    })
-      .then((got) => {
-        if (shown.current === at) setState(got);
-        if ("note" in patch) {
-          setDrafts((d) => {
-            const { [key]: _done, ...rest } = d;
-            return rest;
-          });
-        }
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "It wasn't saved."))
-      .finally(() =>
-        setSaving((now) => {
-          const next = new Set(now);
-          next.delete(key);
-          return next;
-        }),
-      );
-  };
+  const open = (i: number) => can && at === i;
+  const save = (key: string, patch: WorkChange) =>
+    void saveWork(key, patch).then((ok) => {
+      if (!ok || !("note" in patch)) return;
+      setDrafts((d) => {
+        const { [key]: _done, ...rest } = d;
+        return rest;
+      });
+    });
   const keyOf = (i: number) => String(result.rows[i]?.[keyCol] ?? "");
   const today = new Date().toISOString().slice(0, 10);
   const statuses = s.work.statuses;
@@ -1375,11 +1562,12 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
   const columns: Column[] = [
     {
       key: "__owner",
+      room: { min: 112, want: 112, grows: false },
       label: "Owner",
       render: (i) => {
         const w = byKey.get(keyOf(i));
         const name = w?.ownerId ? (people.get(w.ownerId) ?? "Someone") : null;
-        return can ? (
+        return open(i) ? (
           <select
             className="od-work-select"
             aria-label={`Owner of ${keyOf(i)}`}
@@ -1396,18 +1584,19 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
             ))}
           </select>
         ) : (
-          <span className={name ? "" : "od-person-none"}>{name ?? "Unassigned"}</span>
+          <span className={name ? "" : "od-person-none"}>{name ?? "—"}</span>
         );
       },
     },
     {
       key: "__status",
+      room: { min: 112, want: 112, grows: false },
       label: "Status",
       render: (i) => {
         const w = byKey.get(keyOf(i));
         const by = w?.updatedBy ? people.get(w.updatedBy) : undefined;
         const title = w ? `Changed${by ? ` by ${by}` : ""} ${new Date(w.updatedAt).toLocaleDateString()}` : undefined;
-        return can ? (
+        return open(i) ? (
           <select
             className="od-work-select od-work-status"
             data-meaning={w?.status ? (tones[w.status] ?? "neutral") : undefined}
@@ -1431,17 +1620,18 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
             {w.status}
           </span>
         ) : (
-          <span className="od-person-none">No status</span>
+          <span className="od-person-none">—</span>
         );
       },
     },
     {
       key: "__follow",
+      room: { min: 118, want: 118, grows: false },
       label: "Follow up",
       render: (i) => {
         const w = byKey.get(keyOf(i));
         const late = Boolean(w?.followUp && w.followUp < today);
-        return can ? (
+        return open(i) ? (
           <input
             type="date"
             className={`od-work-date${late ? " late" : ""}`}
@@ -1452,16 +1642,17 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
             {...own}
           />
         ) : (
-          <span className={late ? "od-work-late" : ""}>{w?.followUp ?? "—"}</span>
+          <span className={late ? "od-work-late" : w?.followUp ? "" : "od-person-none"}>{w?.followUp ?? "—"}</span>
         );
       },
     },
     {
       key: "__note",
+      room: { min: 130, want: 170, grows: false },
       label: "Note",
       render: (i) => {
         const w = byKey.get(keyOf(i));
-        return can ? (
+        return open(i) ? (
           <input
             className="od-work-note"
             aria-label={`Note on ${keyOf(i)}`}
@@ -1493,7 +1684,13 @@ function useWork(s: GridSpec, result: NamedResult): { columns: Column[]; error: 
       },
     },
   ];
-  return { columns, error };
+  const kept = result.rows.map((_r, i) => byKey.get(keyOf(i)));
+  const has = { __follow: kept.some((w) => w?.followUp), __note: kept.some((w) => w?.note) };
+  return {
+    columns: columns.filter((c) => has[c.key as keyof typeof has] ?? true),
+    error,
+    save: saveWork,
+  };
 }
 
 // ---- filters --------------------------------------------------------------------------------------------------------
@@ -1712,15 +1909,43 @@ export function DataGrid(props: GridProps) {
   return <GridSection s={{ ...declared, ...props, id: props.query }} />;
 }
 
+/** Every source line on the page, by its words: only the last of the same words shows, like a note at the foot. */
+const sourceLines = new Map<string, Set<{ el: HTMLElement; show(on: boolean): void }>>();
+const settleSource = (where: string) => {
+  const lines = [...(sourceLines.get(where) ?? [])].sort((a, b) =>
+    a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+  for (const [i, l] of lines.entries()) l.show(i === lines.length - 1);
+};
+/** Whether this line is the one that says it: three pieces on one table's rows said the same thing three times. */
+function useSaysSource(where: string, line: { current: HTMLElement | null }): boolean {
+  const [on, setOn] = useState(true);
+  useLayoutEffect(() => {
+    if (!where || !line.current) return;
+    const mine = { el: line.current, show: setOn };
+    const all = sourceLines.get(where) ?? new Set();
+    sourceLines.set(where, all.add(mine));
+    settleSource(where);
+    return () => {
+      all.delete(mine);
+      settleSource(where);
+    };
+  }, [where, line]);
+  return on;
+}
+
 /**
  * Where a query's numbers come from, in a quiet line: "Warehouse · Accounts", "Fullstory · Checkout funnel" (an App's
  * primitive). Charts and grids say it under themselves; a piece the App draws itself from a query puts this under it.
+ * Said once a page for the same source: the last piece's line shows.
  * Verified or not is said on hover, never as a label on every piece.
  */
 export function Source({ query }: { query: string }) {
   const read = useStore().reads[query];
+  const where = read ? [read.source, read.dataset].filter(Boolean).join(" · ") : "";
+  const line = useRef<HTMLParagraphElement>(null);
+  const says = useSaysSource(where, line);
   if (!read) return null;
-  const where = [read.source, read.dataset].filter(Boolean).join(" · ");
   const why =
     read.provenance === "verified"
       ? "Verified: definitions an admin released"
@@ -1732,7 +1957,7 @@ export function Source({ query }: { query: string }) {
             ? "A definition not released by an admin yet: its checks passed"
             : "";
   return (
-    <p className="od-source" title={[where, why].filter(Boolean).join(". ")}>
+    <p ref={line} className="od-source" hidden={!says} title={[where, why].filter(Boolean).join(". ")}>
       <Mark mark={read.mark} />
       <span className="od-source-text">{where}</span>
     </p>

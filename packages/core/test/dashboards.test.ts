@@ -1039,6 +1039,70 @@ describe("the render check (apps as code)", () => {
   });
 });
 
+describe("the render check's pictures", () => {
+  it("are kept for the run that saved the draft while it works, taken once, by it alone", async () => {
+    const { saveRenderCheck, takeRenderPictures, workingCopy } = dashboards;
+    const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Seen" }));
+    const [run, other] = [uuidv7(), uuidv7()];
+    const thread = uuidv7();
+    const message = uuidv7();
+    await s.t.owner`insert into app.thread (org_id, id, connection_id, created_by, title, channel, visibility)
+      values (${s.orgId}, ${thread}, ${s.connectionId}, ${s.userId}, 'Seen', 'web', 'private')`;
+    await s.t.owner`insert into app.message (org_id, id, thread_id, seq, role, author_id, content, text)
+      values (${s.orgId}, ${message}, ${thread}, 1, 'user', ${s.userId},
+        ${s.t.owner.json({ role: "user", content: "Build it" })}, 'Build it')`;
+    const status = (to: string) => s.t.owner`update app.run set status = ${to} where id = ${run}`;
+    await s.t.owner`insert into app.run (org_id, id, thread_id, connection_id, trigger, input_message_id, model, status)
+      values (${s.orgId}, ${run}, ${thread}, ${s.connectionId}, 'user', ${message}, 'claude-haiku-5-5', 'running')`;
+    const saved = async (title: string, runId?: string) => {
+      const at = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.draftAt ?? null;
+      const r = await s.tenant((tx) =>
+        saveDraft(tx, maya(), id, {
+          definition: { ...definition(s.connectionId), title },
+          baseVersion: 0,
+          baseDraftAt: at,
+          ...(runId ? { runId } : {}),
+        }),
+      );
+      if (!r.ok) throw new Error("didn't save");
+      return r.revision;
+    };
+    const jpeg = "/9j/4AAQSkZJRg==";
+    const keep = (revision: string, width: number, picture = jpeg) =>
+      s.tenant((tx) => saveRenderCheck(tx, maya(), id, { revision, width, findings: [], picture }));
+    const take = (runId = run) => s.tenant((tx) => takeRenderPictures(tx, maya(), id, runId));
+
+    const first = await saved("One", run);
+    await keep(first, 390);
+    await keep(first, 1280);
+    // Not a JPEG in base64: its measurement is kept, not it.
+    expect(await keep(first, 760, "data:text/html,<script>")).toBe(true);
+    await expect(s.tenant((tx) => takeRenderPictures(tx, asBob(), id, run))).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(await take()).toEqual([
+      { width: 1280, data: jpeg },
+      { width: 390, data: jpeg },
+    ]);
+    expect(await take()).toEqual([]);
+    // Asked for by another run: gone, and not given.
+    await keep(first, 390);
+    expect(await take(other)).toEqual([]);
+    expect(await take()).toEqual([]);
+    // Saved again: the picture of what was there goes with it.
+    await keep(first, 390);
+    const second = await saved("Two", run);
+    expect(await take()).toEqual([]);
+    // The run over, or the draft the person's own save: none is kept.
+    await status("succeeded");
+    await keep(second, 390);
+    expect(await take()).toEqual([]);
+    await status("running");
+    await keep(await saved("Mine"), 390);
+    expect(await take()).toEqual([]);
+  });
+});
+
 describe("a plan not built yet", () => {
   it("waits in its asker's list until Build it makes the dashboard, and never in anyone else's", async () => {
     const { plannedDashboards, startDashboard } = dashboards;

@@ -303,6 +303,7 @@ async function attempt(
       failures: new Map(),
       recorded: new Map(),
       repaired: new Map(),
+      pictures: [],
       malformed: 0,
       steps: modelCalls,
       nudgedAt: nudged ? modelCalls : null,

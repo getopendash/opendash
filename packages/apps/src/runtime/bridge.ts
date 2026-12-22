@@ -32,3 +32,23 @@ export function notify(method: string, params: unknown): void {
 }
 
 export const mark = (name: string) => notify(FRAME_METHODS.mark, { name, t: Math.round(performance.now()) });
+
+/**
+ * Whether the person did something a moment ago (a press, a key, a choice made): what a page's own writes wait for, so
+ * an App never changes a record as it opens or on a timer. Heard on the window before any of the App's code runs, and
+ * only from real events: one a script makes isn't trusted. A guard against an App's mistakes; the server guards the
+ * records themselves.
+ */
+const PRESSED_MS = 5_000;
+let pressedAt = Number.NEGATIVE_INFINITY;
+const clock = performance.now.bind(performance);
+for (const type of ["pointerdown", "pointerup", "keydown", "change"]) {
+  window.addEventListener(
+    type,
+    (e) => {
+      if (e.isTrusted) pressedAt = clock();
+    },
+    { capture: true, passive: true },
+  );
+}
+export const pressedJustNow = (): boolean => clock() - pressedAt < PRESSED_MS;

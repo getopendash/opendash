@@ -51,15 +51,34 @@ export default function App() {
   );
 }
 `,
-  "/components/Ticket.tsx": `import { useQuery } from "@opendash/app";
+  "/components/Ticket.tsx": `import { useQuery, useWork } from "@opendash/app";
 
-/** One record, asked for by its key: the query declares "key". */
+/** One record, asked for by its key, and the work on it: the query declares "key" and "work". */
 export function Ticket({ picked }: { picked: string | number | null }) {
   const q = useQuery("q_queue", { record: picked });
+  const work = useWork(q);
   if (picked === null) return <p>Pick a ticket.</p>;
   if (q.status === "loading" && !q.rows.length) return <p aria-busy="true">Loading the ticket</p>;
   const [row] = q.rows;
-  return row ? <p>Came in by {String(row.channel)}</p> : <p>This ticket is closed.</p>;
+  if (!row) return <p>This ticket is closed.</p>;
+  const now = work.of(picked);
+  return (
+    <>
+      <p>
+        Came in by {String(row.channel)}. With: {now.owner ?? "no one yet"}. Stands at: {now.status ?? "not started"}.
+      </p>
+      {work.canWork && now.ownerId !== work.me ? (
+        <button
+          type="button"
+          disabled={work.saving(picked)}
+          onClick={() => work.set(picked, { ownerId: work.me, status: work.statuses[0] })}
+        >
+          I'll take it
+        </button>
+      ) : null}
+      {work.error ? <p role="alert">{work.error}</p> : null}
+    </>
+  );
 }
 `,
   "/styles.css": `/* Your own colours, for the page and for the kit's pieces. */

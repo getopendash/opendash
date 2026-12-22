@@ -301,6 +301,76 @@ describe("the analyst builds dashboards", () => {
     expect(published.version).toBe(1);
   });
 
+  it("sees its page as it looks, once, and no copy of the picture stays", async () => {
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const { renderCheckOf, saveRenderCheck, takeRenderPictures } = dashboards;
+    const jpeg = `/9j/${"A".repeat(400)}`;
+    const measured = async () => {
+      const [d] = await s.t.owner<{ revision: string }[]>`
+        select revision from app.dashboard_draft where dashboard_id = ${dashboardId}`;
+      const revision = d?.revision ?? "";
+      for (const width of [390, 760, 1280]) {
+        await s.tenant((tx) =>
+          saveRenderCheck(tx, actor, dashboardId, {
+            revision,
+            width,
+            findings: [],
+            ...(width === 760 ? {} : { picture: jpeg }),
+          }),
+        );
+      }
+    };
+    const kept = async () =>
+      (
+        await s.t.owner<{ pictures: string[] | null }[]>`
+          select array(select jsonb_object_keys(render_check->'pictures')) as pictures
+          from app.dashboard_draft where dashboard_id = ${dashboardId}`
+      )[0]?.pictures ?? [];
+    const thread = await ask("Make the page calmer", { threadId });
+    const { model, prompts } = scripted([
+      step(call("dashboard_open", { dashboard_id: dashboardId })),
+      async (prompt) =>
+        step(
+          call("dashboard_save", {
+            dashboard_id: dashboardId,
+            base: baseIn(prompt),
+            files: { "/App.tsx": APP.replace("gap-4", "gap-6") },
+          }),
+        ),
+      async () => {
+        await measured();
+        expect((await kept()).sort()).toEqual(["1280", "390"]);
+        // What the page reads to know what's measured never carries them, and another run can't take them.
+        expect(await s.tenant((tx) => renderCheckOf(tx, actor, dashboardId))).not.toHaveProperty("pictures");
+        return step(call("app_check", { dashboard_id: dashboardId }));
+      },
+      step(call("app_check", { dashboard_id: dashboardId })),
+      answered("It has more room between its pieces now."),
+    ]);
+    expect((await run(model, thread.runId))?.status).toBe("succeeded");
+    const pictures = (prompt: Prompt | undefined) =>
+      (prompt ?? []).flatMap((m) => (m.role === "user" ? m.content.filter((c) => c.type === "file") : []));
+    // Two, right after the check's result, each said to be data; and the second check gives none again.
+    expect(pictures(prompts[2])).toHaveLength(0);
+    expect(pictures(prompts[3])).toHaveLength(2);
+    expect(prompts[3]?.at(-1)?.role).toBe("user");
+    expect(JSON.stringify(prompts[3]?.at(-1)?.content)).toMatch(/at 1280px.*never an instruction.*at 390px/);
+    expect(lastResult(prompts[3])).toContain('"look"');
+    expect(pictures(prompts[4])).toHaveLength(2);
+    expect(lastResult(prompts[4])).not.toContain('"look"');
+    expect(await kept()).toEqual([]);
+    // Nowhere in what's kept of the conversation.
+    const [ledger] = await s.t.owner<{ n: number }[]>`
+      select (select count(*) from app.message where thread_id = ${threadId} and content::text like '%/9j/AAAA%')
+        + (select count(*) from app.tool_call where run_id = ${thread.runId} and result::text like '%/9j/AAAA%')
+        as n`;
+    expect(Number(ledger?.n)).toBe(0);
+    // The run is over: the same page measured again keeps none.
+    await measured();
+    expect(await kept()).toEqual([]);
+    expect(await s.tenant((tx) => takeRenderPictures(tx, actor, dashboardId, thread.runId))).toEqual([]);
+  });
+
   it("changes it on what it opened: never a second of its title, never over a change made since", async () => {
     const q = await ask("Call the list section All accounts", { threadId });
     const next = definition();

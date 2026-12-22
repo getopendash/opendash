@@ -727,6 +727,8 @@ const dashboardsWork = authed
       work: z.array(z.custom<dashboards.RecordWork>()),
       people: z.array(z.object({ id: z.string(), name: z.string() })),
       canWork: z.boolean(),
+      /** The person asking, when they may work: an App gives them a record on "I'll take it". */
+      me: Id.nullable(),
       history: z.array(z.custom<dashboards.WorkEvent>()).optional(),
     }),
   );
@@ -795,6 +797,8 @@ const dashboardsRenderCheck = authed
       width: z.number().int().min(200).max(4000),
       findings: z.array(z.unknown()).max(40),
       unsettled: z.boolean().optional(),
+      /** The page as it looks there (a JPEG, in base64; MAX_PICTURE): shown to the analyst building it, then gone. */
+      picture: z.string().max(600_000).optional(),
     }),
   )
   .output(z.object({ kept: z.boolean() }));

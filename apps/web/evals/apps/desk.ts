@@ -1,0 +1,152 @@
+import { checkParts, describeProblems } from "@opendash/apps/build";
+import type { Definition } from "@opendash/apps/dashboard";
+import { bundlePath, frameDocument, runtimePath, scriptHeaders } from "@opendash/apps/frame";
+import { DASHBOARD_TOOLS, FRAME_METHODS, HOST_METHODS, type Probed, type WorkState } from "@opendash/apps/protocol";
+import { RUNTIME_HASH, RUNTIME_JS } from "@opendash/apps/runtime-bundle";
+import type { Frame, Page } from "@playwright/test";
+import { answer, catalogs, manifest } from "./tickets";
+
+const HOST = "http://localhost:3999";
+const FRAMES = "http://127.0.0.1:3999";
+const ME = "0190a000-0000-7000-8000-00000000000a";
+export const PEOPLE = [
+  { id: ME, name: "Maya" },
+  { id: "0190a000-0000-7000-8000-00000000000b", name: "Bob" },
+];
+
+export interface Desk {
+  page: Page;
+  frame: Frame;
+  /** The changes the page's code asked to keep, as the server would hear them. */
+  saved: { section: string; set: Record<string, unknown> }[];
+  /** Everything else the frame said, by method. */
+  said(method: string): Promise<unknown[]>;
+  /** What the render check finds at this width, with its picture. */
+  probe(): Promise<Probed>;
+}
+
+/** An App open in its real frame, on a page that answers its queries from fixed rows and keeps its work in memory. */
+export async function openApp(
+  page: Page,
+  files: Record<string, string>,
+  opts: { width?: number; canWork?: boolean; definition?: Definition } = {},
+): Promise<Desk> {
+  const definition = opts.definition ?? manifest;
+  const built = await checkParts({ files, definition, catalogs });
+  if (!built.ok || !built.bundle || !built.bundleHash) throw new Error(describeProblems(built, files));
+  const { bundle, bundleHash } = built;
+  const width = opts.width ?? 1280;
+  const saved: Desk["saved"] = [];
+  const work = new Map<string, WorkState["work"][number]>();
+  // One reader, answered one at a time, as the worker does.
+  await page.exposeFunction("__answer", (name: string, a: Record<string, unknown>) => {
+    if (name === DASHBOARD_TOOLS.query) {
+      return (a.requests as { id: string; query: string; record?: string | number }[]).map((r) => ({
+        id: r.id,
+        status: "ok",
+        result: { requestId: r.id, ...answer(r) },
+      }));
+    }
+    if (name !== DASHBOARD_TOOLS.work) return null;
+    const set = a.set as (Record<string, string | null> & { key: string }) | undefined;
+    if (set) {
+      saved.push({ section: String(a.section), set });
+      const had = work.get(set.key);
+      const next = { ownerId: null, status: null, note: null, followUp: null, ...had, ...set };
+      work.set(set.key, { ...next, updatedBy: ME, updatedAt: "2026-10-07T08:00:00.000Z" });
+    }
+    const keys = new Set([...(a.keys as string[]), ...(set ? [set.key] : [])]);
+    const canWork = opts.canWork ?? true;
+    return {
+      work: [...work.values()].filter((w) => keys.has(w.key)),
+      people: PEOPLE,
+      canWork,
+      me: canWork ? ME : null,
+    } satisfies WorkState;
+  });
+  const doc = frameDocument({
+    framesOrigin: FRAMES,
+    hostOrigin: HOST,
+    runtimeHash: RUNTIME_HASH,
+    bundleHash,
+    title: definition.title,
+  });
+  const draw = {
+    revision: "rev-1",
+    definition,
+    state: {},
+    reads: Object.fromEntries(
+      Object.keys(definition.queries).map((q) => [
+        q,
+        { source: "Warehouse", dataset: "Tickets", provenance: "verified" },
+      ]),
+    ),
+  };
+  await page.route(`${FRAMES}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === runtimePath(RUNTIME_HASH)) return route.fulfill({ headers: scriptHeaders, body: RUNTIME_JS });
+    if (path === bundlePath(bundleHash)) return route.fulfill({ headers: scriptHeaders, body: bundle });
+    return path === "/frame" ? route.fulfill({ headers: doc.headers, body: doc.html }) : route.abort();
+  });
+  await page.route(`${HOST}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><style>body{margin:0}iframe{border:0;display:block;width:${width}px;height:900px}</style>
+<iframe sandbox="allow-scripts" src="${FRAMES}/frame"></iframe><script>
+window.said = [];
+const w = () => document.querySelector("iframe").contentWindow;
+addEventListener("message", async (e) => {
+  const m = e.data;
+  if (e.source !== w() || !m || m.jsonrpc !== "2.0") return;
+  if (m.method === "${FRAME_METHODS.call}") {
+    const result = await window.__answer(m.params.name, m.params.arguments);
+    return w().postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
+  }
+  window.said.push(m);
+  if (m.method === "${FRAME_METHODS.mark}" && m.params.name === "loaded")
+    w().postMessage({ jsonrpc: "2.0", method: "${HOST_METHODS.dashboard}", params: ${JSON.stringify(draw)} }, "*");
+});
+</script>`,
+    }),
+  );
+  await page.setViewportSize({ width: Math.max(width, 600), height: 900 });
+  await page.goto(`${HOST}/`);
+  await page.waitForFunction(
+    (marks) =>
+      (window as never as { said: { method: string; params: { name?: string } }[] }).said.some(
+        (m) => m.method === marks && m.params.name === "answers",
+      ),
+    FRAME_METHODS.mark,
+  );
+  const frame = page.frames().find((f) => f.url().startsWith(FRAMES));
+  if (!frame) throw new Error("The frame isn't there.");
+  const said = (method: string) =>
+    page.evaluate(
+      (x) =>
+        (window as never as { said: { method: string; params: unknown }[] }).said
+          .filter((m) => m.method === x)
+          .map((m) => m.params),
+      method,
+    );
+  return {
+    page,
+    frame,
+    saved,
+    said,
+    async probe() {
+      const before = (await said(FRAME_METHODS.probed)).length;
+      await page.evaluate(
+        (method) =>
+          document.querySelector("iframe")?.contentWindow?.postMessage({ jsonrpc: "2.0", method, params: {} }, "*"),
+        HOST_METHODS.probe,
+      );
+      await page.waitForFunction(
+        ([method, n]) =>
+          (window as never as { said: { method: string }[] }).said.filter((m) => m.method === method).length >
+          (n as number),
+        [FRAME_METHODS.probed, before] as const,
+      );
+      return (await said(FRAME_METHODS.probed)).at(-1) as Probed;
+    },
+  };
+}

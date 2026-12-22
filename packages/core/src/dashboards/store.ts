@@ -12,7 +12,7 @@
 import { checkDefinition, Definition, isServiceDataset, type Problem } from "@opendash/apps/dashboard";
 import { revisionOf } from "@opendash/apps/dashboard/revision";
 import { oversize } from "@opendash/apps/limits";
-import type { Catalog } from "@opendash/apps/protocol";
+import { type Catalog, MAX_PICTURE } from "@opendash/apps/protocol";
 import { RUNTIME_HASH } from "@opendash/apps/runtime-bundle";
 import { isUuid, sql, type TenantTx, uuidv7 } from "@opendash/db";
 import { dashboardEditableBy, dashboardReadableBy, dashboardShareOf, threadReadableBy } from "../projects/access";
@@ -349,18 +349,30 @@ export interface RenderCheck {
   /** By width in pixels: what was found there, and whether its answers had settled. */
   widths: Record<string, { findings: RenderFinding[]; unsettled?: boolean; at: string }>;
 }
+/** A page as it looks at one width: a JPEG, in base64. */
+export interface RenderPicture {
+  width: number;
+  data: string;
+}
+type StoredCheck = RenderCheck & { pictures?: Record<string, string> };
+/** A JPEG in base64, as the frame sends it: its first bytes say so, and it's never read here as anything else. */
+const isJpeg = (data: string) =>
+  data.length <= MAX_PICTURE && data.startsWith("/9j/") && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
 const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed", "error", "speed"]);
 
 /**
  * Keeps what the browser of someone who changes it (its owner, an editor) measured of the draft at one width (the
  * render check): only for the revision the draft holds now (a measurement of an older one is dropped), each finding
  * cut to its kind and 300 characters, at most 20 a width and three widths.
+ *
+ * A picture of the page shows the person's data, so it's kept only for the analyst's run that saved this revision, while
+ * that run is working, and it's gone once the run has looked (takeRenderPictures) or the draft is saved again.
  */
 export async function saveRenderCheck(
   tx: TenantTx,
   actor: Actor,
   dashboardId: string,
-  input: { revision: string; width: number; findings: unknown[]; unsettled?: boolean },
+  input: { revision: string; width: number; findings: unknown[]; unsettled?: boolean; picture?: string },
 ): Promise<boolean> {
   await editable(tx, actor, dashboardId);
   const width = Math.round(input.width);
@@ -377,8 +389,11 @@ export async function saveRenderCheck(
   // Read and written under the draft's row lock, only while it still holds this revision, and only by whoever saved
   // it: the check runs that person's code, and what it measured is kept where they read it. Measured in someone else's
   // browser, it could carry what that person's own data drew back to the code's author.
-  const [draft] = await tx.execute<{ check: RenderCheck | null }>(sql`
-    select r.render_check as check from app.dashboard_draft r
+  const [draft] = await tx.execute<{ check: StoredCheck | null; building: boolean }>(sql`
+    select r.render_check as check,
+      exists (select 1 from app.run x where x.org_id = r.org_id and x.id = (r.undo->>'runId')::uuid
+        and r.undo->>'after' = r.revision and x.status = 'running') as building
+    from app.dashboard_draft r
     join app.dashboard d on d.org_id = r.org_id and d.id = r.dashboard_id
     where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId} and r.revision = ${input.revision}
       and ${SAVED_BY} = ${actor.userId}::uuid
@@ -387,7 +402,15 @@ export async function saveRenderCheck(
   const widths = draft.check?.revision === input.revision ? { ...draft.check.widths } : {};
   if (!(String(width) in widths) && Object.keys(widths).length >= 3) return false;
   widths[String(width)] = entry;
-  const check: RenderCheck = { revision: input.revision, widths };
+  const pictures = {
+    ...(draft.building && draft.check?.revision === input.revision ? draft.check.pictures : {}),
+    ...(draft.building && input.picture && isJpeg(input.picture) ? { [width]: input.picture } : {}),
+  };
+  const check: StoredCheck = {
+    revision: input.revision,
+    widths,
+    ...(Object.keys(pictures).length ? { pictures } : {}),
+  };
   await tx.execute(sql`
     update app.dashboard_draft set render_check = ${JSON.stringify(check)}::jsonb
     where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and revision = ${input.revision}`);
@@ -398,10 +421,36 @@ export async function saveRenderCheck(
 export async function renderCheckOf(tx: TenantTx, actor: Actor, dashboardId: string): Promise<RenderCheck | null> {
   await editable(tx, actor, dashboardId);
   const [row] = await tx.execute<{ check: RenderCheck | null; revision: string | null }>(sql`
-    select render_check as check, revision from app.dashboard_draft
+    select render_check - 'pictures' as check, revision from app.dashboard_draft
     where org_id = ${actor.orgId} and dashboard_id = ${dashboardId}`);
   if (!row?.check || row.check.revision !== row.revision) return null;
   return row.check;
+}
+
+/**
+ * The pictures of the draft as it is now, taken out: each is looked at once, by the run that saved it, and no copy of
+ * what it shows stays. None for anyone else, or for a draft saved since.
+ */
+export async function takeRenderPictures(
+  tx: TenantTx,
+  actor: Actor,
+  dashboardId: string,
+  runId: string,
+): Promise<RenderPicture[]> {
+  await editable(tx, actor, dashboardId);
+  const [row] = await tx.execute<{ check: StoredCheck | null; mine: boolean; revision: string | null }>(sql`
+    select render_check as check, revision, coalesce(undo->>'runId' = ${runId}, false) as mine
+    from app.dashboard_draft
+    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and render_check ? 'pictures'
+    for update`);
+  if (!row?.check?.pictures) return [];
+  await tx.execute(sql`
+    update app.dashboard_draft set render_check = render_check - 'pictures'
+    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId}`);
+  if (!row.mine || row.check.revision !== row.revision) return [];
+  return Object.entries(row.check.pictures)
+    .map(([width, data]) => ({ width: Number(width), data }))
+    .sort((a, b) => b.width - a.width);
 }
 
 /** What an analyst's run can put back of a draft: see `dashboard_draft.undo`. */

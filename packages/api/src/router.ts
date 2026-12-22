@@ -587,6 +587,7 @@ export function createRouter(deps: ApiDeps) {
             work: work.work,
             people: userId && deps.people ? (await deps.people(t.orgId)).map((p) => ({ id: p.id, name: p.name })) : [],
             canWork,
+            me: canWork ? (userId ?? null) : null,
             ...(work.history ? { history: work.history } : {}),
           };
         } catch (error) {

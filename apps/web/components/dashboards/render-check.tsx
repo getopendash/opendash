@@ -1,6 +1,6 @@
 "use client";
 
-import type { Probed } from "@opendash/apps/protocol";
+import { MAX_PICTURE, PICTURE_PREFIX, type Probed } from "@opendash/apps/protocol";
 import { useRef, useState } from "react";
 import { useSettled } from "@/components/dashboards/app-settled";
 import { DashboardHost } from "@/components/dashboards/dashboard-host";
@@ -51,6 +51,12 @@ export function RenderCheck({
         width,
         findings: p.findings.slice(0, 40),
         ...(p.unsettled ? { unsettled: true } : {}),
+        // One too large to keep is left out, never the findings with it.
+        ...(typeof p.picture === "string" &&
+        p.picture.startsWith(PICTURE_PREFIX) &&
+        p.picture.length <= PICTURE_PREFIX.length + MAX_PICTURE
+          ? { picture: p.picture.slice(PICTURE_PREFIX.length) }
+          : {}),
       })
       .catch(() => {});
     return again;

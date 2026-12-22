@@ -16,7 +16,7 @@ lockdown();
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { createRoot, type Root } from "react-dom/client";
-import { type DrawDashboard, FRAME_METHODS, HOST_METHODS } from "../protocol";
+import { type DrawDashboard, FRAME_METHODS, HOST_METHODS, PICTURE_WIDTHS } from "../protocol";
 import { mark, notify } from "./bridge";
 import {
   AppFilter,
@@ -39,9 +39,11 @@ import {
   useFilter,
   useQuery,
   useRecord,
+  useWork,
 } from "./dashboard";
 import { Fragment as DevFragment, jsxDEV } from "./jsx-dev";
 import { BLOCKED_EVENTS, createPicker } from "./pick";
+import { picture } from "./picture";
 import { probe, speedFindings } from "./probe";
 import { AssumptionProvider, derive, format, useAssumption } from "./values";
 
@@ -97,7 +99,16 @@ async function runProbe() {
   // What's wrong with how it looks at this width, then with how fast its numbers come (the same at every width).
   const findings = root ? [...probe(root, states, window.innerWidth), ...speedFindings(currentSpeed())] : [];
   const unsettled = Object.values(states).some((s) => s.state === "loading");
-  notify(FRAME_METHODS.probed, { revision, width: window.innerWidth, findings, ...(unsettled ? { unsettled } : {}) });
+  const width = window.innerWidth;
+  // Once its answers are in: a picture of loading states shows nothing of the design.
+  const shot = root && !unsettled && PICTURE_WIDTHS.includes(width) ? await picture(root) : null;
+  notify(FRAME_METHODS.probed, {
+    revision,
+    width,
+    findings,
+    ...(unsettled ? { unsettled } : {}),
+    ...(shot ? { picture: shot } : {}),
+  });
 }
 
 /**
@@ -178,6 +189,8 @@ const appRuntime = {
   useQuery,
   useFilter,
   useRecord,
+  // Who has a record and where it stands, from the App's own pieces.
+  useWork,
   useAssumption,
   derive,
   // A figure says where it comes from on hover.

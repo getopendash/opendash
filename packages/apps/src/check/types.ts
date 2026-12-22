@@ -82,6 +82,32 @@ declare module "@opendash/app" {
   export function useFilter(id: FilterId): [string | string[] | undefined, (value: string | string[]) => void];
   /** The record shown (its key), and how to show another (kept in the page's address). */
   export function useRecord(): [string | number | null, (key: string | number | null) => void];
+  /**
+   * Work on the records of a query's answer, for pieces you draw yourself (a card, a row, a record's page): the query
+   * declares "work" and has a key. const work = useWork(q), then work.of(row.id).owner, and a button's
+   * onClick={() => work.set(row.id, { ownerId: work.me, status: "Taking it" })}. Only from something the person
+   * pressed. Two queries on one dataset share the work, so a list and a record's page agree.
+   */
+  export function useWork(q: { status: string; rows: readonly object[] }): {
+    status: "loading" | "ok" | "error"; error: string | null;
+    /** False for someone who only reads: show the work, not the buttons. */
+    canWork: boolean;
+    /** The person looking (an id in people), or null. */
+    me: string | null;
+    people: { id: string; name: string }[];
+    /** The statuses the query declares, in order. */
+    statuses: string[];
+    of(key: Key): { ownerId: string | null; owner: string | null; status: string | null; followUp: string | null; note: string | null; updatedAt: string | null; updatedBy: string | null };
+    saving(key: Key): boolean;
+    /** Saves what's given (null clears it) and says whether it was kept; followUp is a day, "2026-11-20". */
+    set(key: string | number, change: { ownerId?: string | null; status?: string | null; followUp?: string | null; note?: string | null }): Promise<boolean>;
+    /** The query's "actions", and running one on a record: the person confirms it on OpenDash's own dialog. */
+    actions: { id: string; label: string }[];
+    act(key: string | number, action: string): void;
+    /** Opens the analyst with this record, for a question about it. */
+    ask(key: string | number): void;
+  };
+  type Key = string | number | RowNumber | null | undefined;
   export function useAssumption(name: string, initial: number, meta: { label: string; unit: Assumption["unit"]; setBy: string; min?: number; max?: number; step?: number }): Assumption;
   export function derive(name: string, inputs: Traced[], fn: (...v: number[]) => number, recipe?: string): Derived;
   export function format(v: unknown, f?: Format, signed?: boolean): string;
@@ -107,7 +133,7 @@ declare module "@opendash/app" {
   export function Summary(p: { id: string }): JSX.Element;
   /**
    * Where a query's numbers come from, in a quiet line ("Warehouse · Accounts"). Chart and DataGrid say it under
-   * themselves: put it under a piece you draw yourself from a query (a stat, a list of your own).
+   * themselves: put it under a piece you draw yourself from a query (a stat, a list of your own). Said once a page.
    */
   export function Source(p: { query: QueryId }): JSX.Element | null;
   /** A timing mark, reported to the page (for measurements). */

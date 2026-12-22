@@ -152,7 +152,7 @@ export const AppPlan = z
       "What it reads, each by its name as the source has it (a dataset, a schema.table your SQL reads, a connected service); more words may follow the name",
     ),
     design: Plan.shape.design.describe(
-      "For a new App, or a change to its look: the design you chose for this subject and these people, before any code. Its colours (name them), its type, how the page is laid out at full width and on a phone, and the one thing it's remembered by",
+      "For a new App, or a change to its look: what you decided before any code. Who opens it and what they do there, from opening it to done; what they see first; what you leave out because it doesn't help them do it; how it's laid out for that, at full width and on a phone; then how it looks",
     ),
     filters: Plan.shape.filters,
     pages: z

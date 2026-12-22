@@ -24,6 +24,7 @@ export function supportDeskManifest(connection: string): Definition {
         filters: { f_period: "created_at" },
         key: "id",
         rows: { pageSizes: [25, 50] },
+        work: { statuses: ["To do", "Waiting", "Done"] },
       },
       q_open: {
         source,
