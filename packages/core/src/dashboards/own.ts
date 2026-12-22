@@ -8,6 +8,7 @@ import type { SqlDataset } from "@opendash/apps/dashboard";
 import { type DialectId, dialectFor, type ResultColumn } from "@opendash/connectors";
 import { sql as q } from "@opendash/db";
 import { type GatewayDeps, runQuery } from "../gateway/gateway";
+import { fromDataset } from "./compile";
 
 type Checked = { ok: true; columns: SqlDataset["columns"] } | { ok: false; message: string };
 
@@ -39,9 +40,12 @@ export async function probeOwnDataset(
   if (!source) return { ok: false, message: "That source isn't there any more." };
   const b = dialectFor(source.dialect).sql;
   const body = ds.sql.trim().replace(/;\s*$/, "");
+  // Its columns named with where they're from: a bare `users` read from a table `users` is that table's whole row to
+  // the gateway, which refuses it as personal data. What the dataset's own SQL returns is checked in its own SELECT.
+  const outer = (name: string) => `${fromDataset(b.ident(name))} as ${b.ident(name)}`;
   const statement = [
     `with ${b.ident("__d")} as (\n${body}\n)`,
-    `select ${ds.columns.map((c) => b.ident(c.name)).join(", ")} from ${b.ident("__d")}`,
+    `select ${ds.columns.map((c) => outer(c.name)).join(", ")} from ${b.ident("__d")}`,
     "limit 1",
   ].join("\n");
   const r = await runQuery(deps, {

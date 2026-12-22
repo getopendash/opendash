@@ -47,6 +47,12 @@ const MAX_TEXT = 200;
 const MAX_OFFSET = 1_000_000;
 const GRAIN_ORDER: Record<Grain, number> = { day: 0, week: 1, month: 2, quarter: 3, year: 4 };
 
+/**
+ * A column of the dataset's own query, `__d`, already quoted for its database. The query's name stays unquoted: it's
+ * plain in all of them, and MySQL's parser reports no table for a column whose table is quoted.
+ */
+export const fromDataset = (column: string) => `__d.${column}`;
+
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Compiles a dashboard's request against its grants and the source's verified datasets. Throws QueryRefused. */
@@ -64,10 +70,11 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
   const dialect: DialectId = loaded.dialect;
   const b = dialectFor(dialect).sql;
   const id = (name: string) => b.ident(name);
-  // A dataset column, read where an output may share its name. ClickHouse aliases are global: in
-  // `avg(x) as x, sum(x) as x_sum` the second `x` would be the first output (an aggregate inside an aggregate), and in
-  // WHERE an output named like a column would replace it. Qualified, it's always the column.
-  const ref = (name: string) => (dialect === "clickhouse" ? `${id("__d")}.${id(name)}` : id(name));
+  // A dataset column, always named with where it's from. Bare, it could be read as something else: on ClickHouse, whose
+  // aliases are global, the second `x` in `avg(x) as x, sum(x) as x_sum` would be the first output (an aggregate inside
+  // an aggregate); and a count called `users` over a table `users` is that table's whole row to the gateway, which
+  // refuses it as personal data. What the dataset itself returns is checked in its own SELECT.
+  const ref = (name: string) => fromDataset(id(name));
 
   const column = (name: unknown, what: string): string => {
     if (typeof name !== "string" || !granted.has(name)) {
@@ -320,7 +327,7 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
   const offset = clamp(page.offset ?? 0, MAX_OFFSET, 0, "offset", 0);
   const sql = [
     `with ${id("__d")} as (\n${datasetSql}\n)`,
-    `select ${[...chosen.map(id), `count(*) over () as ${id(TOTAL)}`].join(", ")} from ${id("__d")}`,
+    `select ${[...chosen.map((c) => `${ref(c)} as ${id(c)}`), `count(*) over () as ${id(TOTAL)}`].join(", ")} from ${id("__d")}`,
     whereSql,
     order.length ? `order by ${order.join(", ")}` : "",
     `limit ${limit}${offset ? ` offset ${offset}` : ""}`,
