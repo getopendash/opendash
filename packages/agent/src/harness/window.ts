@@ -71,11 +71,12 @@ export interface InputWindow {
   keepRecent: number;
 }
 
-/** A model's window: its context less room to answer, and under its price line if it has one. */
+/** A model's window: its context less room to answer, at most the working limit, and under its price line if it has one. */
 export function inputWindow(model: string): InputWindow {
   const w = BUDGETS.agent.window;
   const priceLine = priceOf(model)?.above?.inputTokens;
   const limit = Math.min(
+    w.workingTokens,
     contextWindow(model) - w.reserveTokens,
     priceLine ? priceLine - w.priceMarginTokens : Number.POSITIVE_INFINITY,
   );

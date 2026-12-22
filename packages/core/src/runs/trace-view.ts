@@ -50,6 +50,13 @@ export function traceTotals(trace: RunTrace, now = Date.now()): TraceTotals {
     helpers: 0,
   };
   const add = (t: RunTrace) => {
+    if (t.cut) {
+      totals.modelCalls += t.cut.modelCalls;
+      totals.inputTokens += t.cut.inputTokens;
+      totals.outputTokens += t.cut.outputTokens;
+      totals.cachedInputTokens += t.cut.cachedInputTokens;
+      totals.costUsd += t.cut.costUsd;
+    }
     for (const s of t.steps) {
       totals.modelCalls += 1;
       totals.inputTokens += s.usage.inputTokens ?? 0;

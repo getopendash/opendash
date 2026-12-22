@@ -276,11 +276,39 @@ export function appElementBlock(e: SelectedElement): string {
   return `${fence}\nThe person selected this in their App (${inert(where)}); change what they ask about it. It's in dashboard_id ${e.dashboardId}: dashboard_open it for the whole file and its base, change that piece (and only what the change needs elsewhere), and save as build-an-app's steps say.${changed}`;
 }
 
+/** Attached, and changed by the conversation itself: a dashboard, or a piece of one selected to change. */
+const changesHere = (a: GivenAttachment) => a.kind === "dashboard" || a.kind === "app_element";
+
 /**
- * What the person attached to this conversation, for its layer of the prompt (after the
+ * The dashboards this conversation is about, and the pieces of one selected to change, for the question asked now: as
+ * they are at this question. They change as the conversation works on them, so they go with each question, never above
+ * the conversation, where every save would change everything after them. Empty when there are none.
+ */
+export function dashboardsForMessage(items: GivenAttachment[]): string {
+  const parts = items.flatMap((a) =>
+    a.kind === "dashboard" ? [dashboardBlock(a)] : a.kind === "app_element" ? [appElementBlock(a)] : [],
+  );
+  return parts.length
+    ? `What they attached to this conversation, as it was when this question was asked (they mean these):\n\n${parts.join("\n\n")}`
+    : "";
+}
+
+/** Which dashboards that text describes, and whether as their draft: whoever it's sent for again must still open each. */
+export const dashboardsGiven = (items: GivenAttachment[]) =>
+  items.flatMap((a) =>
+    a.kind === "dashboard"
+      ? [{ id: a.id, draft: a.draft }]
+      : a.kind === "app_element"
+        ? [{ id: a.dashboardId, draft: true }]
+        : [],
+  );
+
+/**
+ * What else the person attached to this conversation, for its layer of the prompt (after the
  * cached ones), or empty: they mean these. `missing` counts attachments that are gone or no longer shared.
  */
-export function attachmentsForConversation(items: GivenAttachment[], missing: number): string {
+export function attachmentsForConversation(all: GivenAttachment[], missing: number): string {
+  const items = all.filter((a) => !changesHere(a));
   if (!items.length && !missing) return "";
   // A skill the person chose isn't data: it's a way of working to follow, fenced as one.
   const chosen = items.flatMap((a) => (a.kind === "skill" ? [a] : []));
@@ -304,11 +332,9 @@ export function attachmentsForConversation(items: GivenAttachment[], missing: nu
           ? fileBlock(a)
           : a.kind === "image"
             ? imageBlock(a)
-            : a.kind === "dashboard"
-              ? dashboardBlock(a)
-              : a.kind === "app_element"
-                ? appElementBlock(a)
-                : verifiedBlock(a),
+            : a.kind === "verified_query"
+              ? verifiedBlock(a)
+              : "",
   );
   const gone = missing
     ? `\n\n${missing === 1 ? "One thing they attached is" : `${missing} things they attached are`} no longer available (removed, or no longer shared with them); say so if the question depends on it.`

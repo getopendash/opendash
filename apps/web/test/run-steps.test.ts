@@ -393,6 +393,17 @@ describe("a dashboard being built", () => {
 });
 
 describe("streaming", () => {
+  it("says the model is busy while the run waits for it, and no longer", () => {
+    seq = 0;
+    const waiting = [ev("attempt_started", { attempt: 1 }), ev("delta", { busy: true }, 100)];
+    expect(runSteps(waiting, { source: "demo" }).at(-1)).toMatchObject({
+      label: "The model is busy",
+      status: "running",
+    });
+    const on = runSteps([...waiting, ev("delta", { thinking: "The plans" }, 12_000)], { source: "demo" });
+    expect(on.map((x) => x.label)).toEqual(["Read context", "Thinking"]);
+  });
+
   it("fills in a live Thinking row and Writing a query rows, then the committed ones take their place", () => {
     seq = 0;
     const live = [

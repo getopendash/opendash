@@ -89,6 +89,7 @@ export const CATALOG: readonly CatalogModel[] = [
     maker: "anthropic",
     label: "Claude Sonnet 5.5",
     blurb: "Balanced: strong and quick",
+    window: 1_000_000,
     levels: CLAUDE_LEVELS,
     price: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10 },
     measured: GOLDEN,
@@ -99,6 +100,7 @@ export const CATALOG: readonly CatalogModel[] = [
     maker: "anthropic",
     label: "Claude Opus 5.5",
     blurb: "The most capable",
+    window: 1_000_000,
     levels: CLAUDE_LEVELS,
     price: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
     measured: GOLDEN,
@@ -109,6 +111,7 @@ export const CATALOG: readonly CatalogModel[] = [
     maker: "anthropic",
     label: "Claude Haiku 5.5",
     blurb: "The fastest and cheapest",
+    window: 1_000_000,
     levels: CLAUDE_LEVELS,
     price: {
       input: 0.1,
@@ -126,7 +129,6 @@ export const CATALOG: readonly CatalogModel[] = [
     maker: "anthropic",
     label: "Claude Fable 5.1",
     blurb: "For the hardest questions",
-    // platform.claude.com/docs/en/build-with-claude/context-windows, read 2026-10-15.
     window: 1_000_000,
     levels: CLAUDE_LEVELS,
     price: { input: 10, cacheRead: 0.25, cacheWrite: 12.5, output: 50 },
@@ -203,10 +205,10 @@ export const catalogModel = (id: string): CatalogModel | undefined => CATALOG.fi
 export const isAllowed = (id: string): boolean => catalogModel(id) !== undefined;
 
 /**
- * A model's context window in tokens. Anthropic's docs (context-windows, read 2026-10-15) list 1M for Fable 5.1 and
- * 200k for "other Claude models"; Haiku, Sonnet and Opus 5.5 aren't listed by name, and the OpenAI and Google models
- * aren't sourced. A model not listed gets 200k, the smallest window of a current model: at worst its conversation is
- * folded sooner than it needed to be.
+ * A model's context window in tokens. Anthropic's models overview lists 1M for each Claude model here
+ * (platform.claude.com/docs/en/about-claude/models/overview, read 2026-12-22); the OpenAI and Google models aren't
+ * sourced. A model not listed gets 200k, the smallest window of a current model: at worst its conversation is folded
+ * sooner than it needed to be. What a run sends is less than this (BUDGETS.agent.window).
  */
 export const contextWindow = (id: string): number => catalogModel(id)?.window ?? 200_000;
 

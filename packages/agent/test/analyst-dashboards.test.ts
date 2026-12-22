@@ -202,7 +202,8 @@ describe("the analyst builds dashboards", () => {
       answered("This source has no payroll data, so there's no dashboard to plan for it."),
     ]);
     expect((await run(model, q.runId))?.status).toBe("succeeded");
-    expect(lastResult(prompts[1])).toMatch(/"accepted":false.*no dataset or table payroll/);
+    expect(lastResult(prompts[1])).toContain('"accepted":false');
+    expect(lastResult(prompts[1])).toContain("no dataset or table payroll");
     expect(await outcomeOf(q.runId)).toMatchObject({ kind: "answer" });
   });
 
@@ -783,6 +784,66 @@ describe("the analyst builds dashboards", () => {
     expect(here.map((d) => d.id)).toEqual([started]);
     const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, started ?? ""));
     expect(after?.files["/App.tsx"]).toBe(APP);
+  });
+
+  it("told to go on when it stops in plain words midway through a build, keeps its tools, once", async () => {
+    const thread = (await ask("A bench App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Bench" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    let made = "";
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step({ type: "text", text: "Now I'll write the manifest." }),
+      async (prompt) => {
+        made = /\\?"dashboard_id\\?":\\?"([0-9a-f-]{36})/.exec(JSON.stringify(prompt))?.[1] ?? "";
+        const base = /\\?"base\\?":\\?"([^"\\]+)/.exec(JSON.stringify(prompt))?.[1] ?? "";
+        return step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base,
+            definition: { ...definition(), title: "Bench" },
+            files: { "/App.tsx": APP },
+          }),
+        );
+      },
+      // Again in plain words: now it's told to end.
+      step({ type: "text", text: "The Bench App is ready." }),
+      answered("Bench is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    expect(JSON.stringify(prompts[2])).toContain("go on building it now");
+    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    expect(JSON.stringify(prompts[4])).toContain("needs to end now");
+    expect(await outcomeOf(built.runId)).toMatchObject({ kind: "answer", status: "answered" });
+  });
+
+  it("is told so after a hand-off too: what it started counts for the whole run", async () => {
+    const thread = (await ask("A stool App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Stool" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    // The worker shuts down once the App is started: the next attempt goes on from there.
+    const drain = new AbortController();
+    const { model: first } = scripted([
+      () => {
+        drain.abort();
+        return step(call("dashboard_start", {}));
+      },
+    ]);
+    const options = { workerId: "test", drain: drain.signal };
+    expect(await runAttempt(deps(first), { orgId: s.orgId, runId: built.runId }, options, analyst)).toEqual({
+      status: "handed_off",
+    });
+    const { model, prompts } = scripted([
+      step({ type: "text", text: "Now I'll write the manifest." }),
+      answered("Not built yet."),
+    ]);
+    await run(model, built.runId);
+    expect(JSON.stringify(prompts[1])).toContain("go on building it now");
+    expect(JSON.stringify(prompts[1])).not.toContain("needs to end now");
   });
 
   it("keeps an App's work when its save fails, so the next save sends only the fix", async () => {

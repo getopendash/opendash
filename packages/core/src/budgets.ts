@@ -83,12 +83,19 @@ export const BUDGETS = {
     /** Rows of a result the model sees; references can cite only these. */
     rowsToModel: 50,
     /**
-     * What a model call may send (agent harness/window.ts), in tokens: the model's window less room to answer, and
+     * What a model call may send (agent harness/window.ts), in tokens: the model's window less room to answer, at most
+     * the working limit (an App's build fits in it, and reading it back from the cache at every step stays cheap), and
      * under a price line (Haiku 5.5 costs 5× past 100,000 input tokens). Past it the conversation folds down by the
      * headroom, about twice a recorded run's growth (11.5k at the 90th percentile, 42k at most, Haiku analyst), so a
      * fold holds for the rest of the run. The latest results of the run's own turn stay whole.
      */
-    window: { reserveTokens: 16_000, priceMarginTokens: 5_000, headroomTokens: 24_000, keepRecentTokens: 20_000 },
+    window: {
+      workingTokens: 300_000,
+      reserveTokens: 16_000,
+      priceMarginTokens: 5_000,
+      headroomTokens: 24_000,
+      keepRecentTokens: 20_000,
+    },
     heartbeatSeconds: 10,
     /** agent.interactive: its longest working time (a dashboard's build, 9 min), then a slow tool's and a margin. */
     jobExpireSeconds: 14 * 60,

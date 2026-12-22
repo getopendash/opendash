@@ -129,6 +129,7 @@ export function ledgeredTools(scope: AttemptScope): Record<string, Tool> {
         const out = await (t.effect === "read" ? Promise.race([body, whenAborted(callSignal)]) : body);
         // A result that says it failed (a query's error, a refused save) counts toward the loop guard too.
         const failed = Boolean((out.summary as { failed?: unknown } | undefined)?.failed);
+        scope.ran.add(t.name);
         const note = failed ? repeated(count(t.name, input)) : "";
         // A call whose input code repaired says so, to the model and in the run's steps (repair.ts).
         const fixed = scope.repaired.get(o.toolCallId);

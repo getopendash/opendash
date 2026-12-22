@@ -17,6 +17,7 @@ import {
   type AgentRunJob,
   type AttemptEnd,
   appendNote,
+  catalogModel,
   claimRun,
   FenceLost,
   finalizeRun,
@@ -45,7 +46,7 @@ import {
   workedSoFar,
 } from "./attempt";
 import { systemBlocks } from "./cache";
-import { onCallEnd } from "./commit";
+import { commitCutCall, counted, onCallEnd } from "./commit";
 import type { AgentDeps, AttemptResult } from "./deps";
 import { type Limits, limitsFor } from "./limits";
 import type { ResolvedModel } from "./model";
@@ -54,6 +55,7 @@ import { beforeEachStep } from "./policy";
 import { repairCalls } from "./repair";
 import { resumeOwed } from "./resume";
 import { RunDeltas, type StreamPart } from "./stream";
+import { startOf } from "./thinking";
 import { ledgeredTools } from "./tool-runner";
 import { forRoute } from "./transcript";
 import { fitted, harder, tokensOf } from "./window";
@@ -204,7 +206,7 @@ async function attempt(
     if (earlier) return await finish("succeeded", earlier, "finished");
 
     // What the run has used, across its attempts: its budget and its clock go on from there.
-    const { deltas: streamed, workedMs, failedAttempts, modelCalls, nudged, ...state } = await runSpent(deps, run);
+    const { deltas: streamed, workedMs, failedAttempts, modelCalls, nudged, ran, ...state } = await runSpent(deps, run);
     const general = limitsFor(agent, run.model, undefined, options.limits);
     if (failedAttempts >= general.attemptFailures) {
       return await finish(
@@ -304,8 +306,14 @@ async function attempt(
       malformed: 0,
       steps: modelCalls,
       nudgedAt: nudged ? modelCalls : null,
+      ran: new Set(ran),
+      sent: 0,
+      written: 0,
       started,
       log,
+      bound: catalogModel(run.model)?.maker === "anthropic",
+      start: "",
+      sentAt: "",
     };
     // What every call sends besides the conversation: the system blocks, the tools as the model reads them, and what
     // goes with the question.
@@ -317,6 +325,7 @@ async function attempt(
       })),
     );
     scope.fixed = tokensOf(scope.system) + tokensOf(toolsSent) + tokensOf(scope.block);
+    scope.start = startOf(scope.system, toolsSent);
     // The run's working time is a hard stop: whatever is running is stopped, and the run says it ran out of time.
     wall = setTimeout(() => ctl.abort(new OutOfTime()), Math.max(0, limits.wallMs - workedMs));
     wall.unref?.();
@@ -359,6 +368,7 @@ async function attempt(
       source: layers.source,
       question: block,
       verified: prepared.verified ?? [],
+      dashboards: prepared.dashboards ?? [],
       tools: prepared.tools.map((t) => t.name),
       attached: prepared.conversation?.attached ?? [],
       memories: prepared.conversation?.memories ?? 0,
@@ -378,7 +388,7 @@ async function attempt(
     };
     const loop = new ToolLoopAgent({
       ...(quiet as object),
-      model: resolved.model,
+      model: counted(scope, resolved.model),
       // With an exporter, spans carry timings, usage and ids; never the prompt or the output (a question, its data).
       telemetry: ANALYST_TELEMETRY,
       // The agent layer, then the source layer, each a cache point (cache.ts); the question layer goes with the question.
@@ -468,6 +478,8 @@ async function attempt(
         await Promise.allSettled([...scope.inflight]);
         const why = ctl.signal.aborted ? ctl.signal.reason : null;
         if (why instanceof FenceLost) return null;
+        // A call cut while it was writing (a Stop, its time, a stream that broke) is billed and never says for what.
+        if (scope.written) await commitCutCall(scope, resolved);
         if (why instanceof RunStopped) {
           return await finish("cancelled", { kind: "no_answer", reason: "Stopped." }, "stopped");
         }
@@ -508,6 +520,7 @@ async function attempt(
           const ms = waits[busyWaits] as number;
           busyWaits += 1;
           log("model busy, waiting", { runId: run.id, ms, status: read.status });
+          await deltas?.busy();
           await pause(ms, signal);
           again = true;
         } else if (read.kind === "busy" || read.kind === "stalled") {
@@ -552,6 +565,12 @@ async function attempt(
       }
       if (scope.nudgedAt !== null || workedSoFar(scope) >= limits.wrapUpAtMs) {
         return await finish("failed", { kind: "no_answer", reason: agent.ending.stopped.unfinished }, "finished");
+      }
+      const midway = prepared.ending?.midway;
+      // Midway through something (an App half built), it's told to go on, once in the run, and keeps its tools.
+      if (midway && !scope.wrapping && midway.tools.some((t) => scope.ran.has(t))) {
+        const key = `go-on:${run.id}`;
+        if (await appendNote(deps, run, midway.nudge, { kind: "report", key })) continue;
       }
       await appendNote(deps, run, prepared.ending?.nudge ?? agent.ending.nudge);
       scope.nudgedAt = scope.steps;

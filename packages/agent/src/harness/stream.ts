@@ -4,15 +4,19 @@
  * reaches the person), provisional tool calls and step requests (they carry the prompt) are never written. Numbers in
  * the answer's text stay unchecked until the gate passes them, so the web shows each as a grey pill until then.
  *
- * The parts are coalesced: one `delta` event per flush, at least FLUSH_MS apart or FLUSH_CHARS long, at most
- * MAX_DELTAS per run. A model call's own deltas are flushed before its message is committed; any that reach us after
+ * The parts are coalesced: one `delta` event per flush, at least FLUSH_MS apart or FLUSH_CHARS long; a run that has
+ * streamed for a minute goes on at one a second, so a long build shows what it's doing to its end. A model call's own deltas are flushed before its message is committed; any that reach us after
  * that (the stream runs a little behind the call) are dropped, so a later live row never shows an earlier call's text.
  */
 
 /** Coalescing bounds. */
 export const FLUSH_MS = 200;
 export const FLUSH_CHARS = 1024;
-export const MAX_DELTAS = 300;
+/** After this many, what isn't the answer's text goes out at SLOW_FLUSH_MS (and never sooner for its length). */
+export const FAST_DELTAS = 200;
+export const SLOW_FLUSH_MS = 1_000;
+/** A hard stop, well past what a working slice (nine minutes) can write at that pace. */
+export const MAX_DELTAS = 1_000;
 /** The most text one flush carries of each kind; past it a flush is cut short (the committed message has it all). */
 export const FLUSH_MAX_CHARS = 8 * 1024;
 
@@ -126,6 +130,8 @@ export interface DeltaData {
   outline?: { callId: string; items: { id: string; title: string }[] }[];
   /** What an App's save is writing, as far as it's arrived: the manifest, each file and each edit, in order. */
   files?: { callId: string; items: SaveItem[] }[];
+  /** The model's provider is busy: the run waits before it asks again. */
+  busy?: true;
 }
 
 /** One thing an App's save writes: the manifest, a whole file (and its lines so far), or an edit to one. */
@@ -360,8 +366,21 @@ export class RunDeltas {
       return;
     }
     const pending = this.thinking.length + this.answerText.length;
-    if (this.now() - this.lastFlush >= FLUSH_MS || pending >= FLUSH_CHARS) this.flush();
+    const slow = this.pace() === SLOW_FLUSH_MS;
+    if (this.now() - this.lastFlush >= this.pace() || (!slow && pending >= FLUSH_CHARS)) this.flush();
     else this.arm();
+  }
+
+  /** Says the provider is busy, before the run waits for it: what streams next takes its place. */
+  async busy(): Promise<void> {
+    this.flush();
+    this.send({ busy: true });
+    await this.chain;
+  }
+
+  /** How far apart flushes are now: the answer's text always at the quick pace, the part people wait for. */
+  private pace(): number {
+    return this.written < FAST_DELTAS || this.answerText ? FLUSH_MS : SLOW_FLUSH_MS;
   }
 
   /** The model call ended: what it streamed is written before its message is committed, the rest dropped. */
@@ -390,7 +409,7 @@ export class RunDeltas {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.started > this.ended) this.flush();
-    }, FLUSH_MS);
+    }, this.pace());
     this.timer.unref?.();
   }
 
@@ -439,6 +458,11 @@ export class RunDeltas {
     this.building = [];
     if (!Object.keys(data).length) return;
     this.lastFlush = this.now();
+    this.send(data);
+  }
+
+  private send(data: DeltaData): void {
+    if (this.stopped) return;
     // The run's cap, with the last flushes kept for the answer's text, the part people wait for.
     if (this.written >= MAX_DELTAS || (!data.answer && this.written >= MAX_DELTAS - ANSWER_RESERVE)) return;
     this.written += 1;

@@ -2,7 +2,7 @@
 // fenced as data (a tag in the App's code or text can't close the fence), what to do with it outside the fence, and a
 // word when the App was saved since.
 import { describe, expect, it } from "vitest";
-import { attachmentsForConversation } from "../src/instructions/context";
+import { dashboardsForMessage } from "../src/instructions/context";
 
 const piece = {
   kind: "app_element" as const,
@@ -20,7 +20,7 @@ const piece = {
 
 describe("a selected piece of an App", () => {
   it("gives the numbered lines around it as data, and says to change what they ask about it", () => {
-    const block = attachmentsForConversation([piece], 0);
+    const block = dashboardsForMessage([piece]);
     expect(block).toContain('<context source="piece of the App they selected: /components/Queue.tsx:42" trust="data">');
     expect(block).toContain('42 >       <li className="row">{t.subject}</li>');
     expect(block).toContain("41 |     <ul>");
@@ -35,7 +35,7 @@ describe("a selected piece of an App", () => {
   });
 
   it("says when the App was saved since it was selected", () => {
-    expect(attachmentsForConversation([{ ...piece, changed: true }], 0)).toContain(
+    expect(dashboardsForMessage([{ ...piece, changed: true }])).toContain(
       "The App has been saved since they selected it",
     );
   });
