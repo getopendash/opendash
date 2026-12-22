@@ -46,7 +46,7 @@ import {
   workedSoFar,
 } from "./attempt";
 import { systemBlocks } from "./cache";
-import { commitCutCall, onCallEnd } from "./commit";
+import { commitCutCall, counted, onCallEnd } from "./commit";
 import type { AgentDeps, AttemptResult } from "./deps";
 import { type Limits, limitsFor } from "./limits";
 import type { ResolvedModel } from "./model";
@@ -308,7 +308,6 @@ async function attempt(
       nudgedAt: nudged ? modelCalls : null,
       ran: new Set(ran),
       sent: 0,
-      ended: 0,
       written: 0,
       started,
       log,
@@ -389,7 +388,7 @@ async function attempt(
     };
     const loop = new ToolLoopAgent({
       ...(quiet as object),
-      model: resolved.model,
+      model: counted(scope, resolved.model),
       // With an exporter, spans carry timings, usage and ids; never the prompt or the output (a question, its data).
       telemetry: ANALYST_TELEMETRY,
       // The agent layer, then the source layer, each a cache point (cache.ts); the question layer goes with the question.
@@ -464,10 +463,6 @@ async function attempt(
       scope.raw = [];
       scope.returned = 0;
       let again = false;
-      // How many calls this pass has seen begin, and what the one under way has written: a call cut midway.
-      scope.ended = 0;
-      scope.written = 0;
-      let begun = 0;
       try {
         const result = await loop.stream({ messages, abortSignal: signal });
         for await (const part of result.fullStream) {
@@ -475,11 +470,6 @@ async function attempt(
           if (part.type === "error") throw part.error;
           if (part.type === "abort")
             throw ctl.signal.reason ?? options.signal?.reason ?? new StreamAborted(part.reason);
-          if (part.type === "start-step") {
-            begun += 1;
-            scope.written = 0;
-          } else if (part.type === "reasoning-delta" || part.type === "text-delta") scope.written += part.text.length;
-          else if (part.type === "tool-input-delta") scope.written += part.delta.length;
           deltas?.part(part as StreamPart);
         }
       } catch (error) {
@@ -489,7 +479,7 @@ async function attempt(
         const why = ctl.signal.aborted ? ctl.signal.reason : null;
         if (why instanceof FenceLost) return null;
         // A call cut while it was writing (a Stop, its time, a stream that broke) is billed and never says for what.
-        if (begun > scope.ended && scope.written > 0) await commitCutCall(scope, resolved);
+        if (scope.written) await commitCutCall(scope, resolved);
         if (why instanceof RunStopped) {
           return await finish("cancelled", { kind: "no_answer", reason: "Stopped." }, "stopped");
         }

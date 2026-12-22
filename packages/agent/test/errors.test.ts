@@ -225,11 +225,7 @@ describe("a call cut while the model was writing", () => {
           stream: ReadableStream.from<LanguageModelV4StreamPart>([
             { type: "stream-start", warnings: [] },
             { type: "tool-input-start", id: "t", toolName: "sql_query" },
-            ...Array.from({ length: 80 }, () => ({
-              type: "tool-input-delta" as const,
-              id: "t",
-              delta: "y".repeat(50),
-            })),
+            { type: "tool-input-delta", id: "t", delta: "y".repeat(4000) },
             {
               type: "finish",
               finishReason: { unified: "error", raw: "interrupted" },
@@ -246,7 +242,8 @@ describe("a call cut while the model was writing", () => {
     await runAttempt(deps(model), { orgId: s.orgId, runId: q.runId }, { workerId: "test" });
     const [run] = await s.t.owner<{ usage: Record<string, number> }[]>`select usage from app.run where id = ${q.runId}`;
     expect(run?.usage.estimatedCalls).toBe(1);
-    expect(run?.usage.outputTokens).toBeGreaterThanOrEqual(1000);
+    // Its 4,000 characters, all in its last piece, and the next call's own 100 tokens.
+    expect(run?.usage.outputTokens).toBe(1100);
   });
 
   it("is never counted as cut once it ended: its save is waited for, whatever stops the run meanwhile", async () => {
@@ -254,11 +251,16 @@ describe("a call cut while the model was writing", () => {
     const going = new Promise<void>((resolve) => {
       out = resolve;
     });
-    const scope = { steps: 0, ended: 0, inflight: new Set(), ctl: new AbortController() } as unknown as AttemptScope;
+    const scope = {
+      steps: 0,
+      written: 4000,
+      inflight: new Set(),
+      ctl: new AbortController(),
+    } as unknown as AttemptScope;
     const end = onCallEnd(scope, {} as never, { endCall: () => going } as never);
     // What it streamed is still going out: the run's time could end here.
     const saving = end({ content: [], usage: {} } as never).catch(() => {});
-    expect(scope).toMatchObject({ ended: 1, steps: 1 });
+    expect(scope).toMatchObject({ written: 0, steps: 1 });
     expect(scope.inflight.size).toBe(1);
     out();
     await saving;

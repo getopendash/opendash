@@ -4,8 +4,9 @@
  * thrown here), its cost counts toward the agent's budget, and a call the SDK couldn't parse is recorded with its
  * error so the transcript is whole.
  */
+import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { commitAssistantMessage, costOf, finishToolCall, type ModelUsage, startToolCall } from "@opendash/core";
-import type { LanguageModelCallEndEvent } from "ai";
+import { type LanguageModel, type LanguageModelCallEndEvent, wrapLanguageModel } from "ai";
 import type { Route } from "../providers/build";
 import type { AttemptScope } from "./attempt";
 import type { ResolvedModel } from "./model";
@@ -69,6 +70,33 @@ export function cacheMissOf(
   return miss;
 }
 
+/**
+ * The model, with what each call writes counted as it arrives: what we read of the stream comes later, and a call can
+ * end or break before it does.
+ */
+export function counted(scope: AttemptScope, model: LanguageModel): LanguageModel {
+  if (typeof model === "string") return model;
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: "v4",
+      wrapStream: async ({ doStream }) => {
+        scope.written = 0;
+        const { stream, ...rest } = await doStream();
+        const count = new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
+          transform(part, controller) {
+            if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type === "tool-input-delta") {
+              scope.written += part.delta.length;
+            }
+            controller.enqueue(part);
+          },
+        });
+        return { stream: stream.pipeThrough(count), ...rest };
+      },
+    },
+  });
+}
+
 /** English text and code, in characters a token: what a cut call's size is read as. */
 const CUT_CHARS_PER_TOKEN = 4;
 
@@ -76,7 +104,7 @@ const CUT_CHARS_PER_TOKEN = 4;
  * A call whose usage never arrived, though the provider bills it: what it sent, the part the last call left in the
  * cache read back, and what it had written.
  */
-function estimate(scope: AttemptScope) {
+function estimate(scope: AttemptScope, written: number) {
   const sent = Math.round((scope.sent * CHARS_PER_TOKEN) / CUT_CHARS_PER_TOKEN);
   const read = Math.min(scope.lastCache?.tokens ?? 0, sent);
   return {
@@ -84,7 +112,7 @@ function estimate(scope: AttemptScope) {
     noCacheTokens: 0,
     cachedInputTokens: read,
     cacheWriteTokens: sent - read,
-    outputTokens: Math.ceil(scope.written / CUT_CHARS_PER_TOKEN),
+    outputTokens: Math.ceil(written / CUT_CHARS_PER_TOKEN),
     estimated: true,
   };
 }
@@ -104,7 +132,8 @@ const spent = (model: string, u: ModelUsage): number =>
  * steps too. Never stops the run from ending.
  */
 export async function commitCutCall(scope: AttemptScope, resolved: ResolvedModel): Promise<void> {
-  const usage = estimate(scope);
+  const usage = estimate(scope, scope.written);
+  scope.written = 0;
   scope.steps += 1;
   try {
     await commitAssistantMessage(scope.deps, scope.run, {
@@ -127,8 +156,9 @@ export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: 
   const commit = async (ev: LanguageModelCallEndEvent) => {
     try {
       // Ended from here on, whatever stops the run while it's saved: it's never estimated as cut as well.
+      const written = scope.written;
+      scope.written = 0;
       scope.steps += 1;
-      scope.ended += 1;
       // What this call streamed goes out before its message is committed; its tail is dropped.
       await deltas?.endCall();
       const text = ev.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
@@ -136,7 +166,7 @@ export function onCallEnd(scope: AttemptScope, resolved: ResolvedModel, deltas: 
       const unsaid = ev.usage.inputTokens === undefined && ev.usage.outputTokens === undefined;
       const miss = unsaid ? null : cacheMissOf(scope, ev);
       const usage: ModelUsage = unsaid
-        ? estimate(scope)
+        ? estimate(scope, written)
         : {
             inputTokens: ev.usage.inputTokens ?? 0,
             outputTokens: ev.usage.outputTokens ?? 0,
