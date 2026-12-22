@@ -88,7 +88,10 @@ declare module "@opendash/app" {
   /** A number from the data, drawn so a press opens where it came from. Draw every figure from a query with it. */
   export function Value(p: { of: Traced | null | undefined; format?: Format; signed?: boolean }): JSX.Element;
   export type ChartType = "line" | "bar" | "area" | "scatter" | "bullet" | "calendar" | "funnel" | "treemap" | "waterfall" | "heatmap" | "sankey" | "timeline" | "boxplot";
-  /** A query drawn as a chart: its tooltips, its numbers opening their rows, its loading and empty states. */
+  /**
+   * A query drawn as a chart: its tooltips, its numbers opening their rows, its loading and empty states. It sets its
+   * own height (about 300px, more for many bars): leave it room, never a box of a fixed height around it.
+   */
   export function Chart<Q extends QueryId>(p: {
     query: Q; type: ChartType; x?: ColumnOf<Q>; y: ColumnOf<Q>[]; id?: string; title?: string; format?: Format;
     horizontal?: boolean; stack?: boolean; series?: ColumnOf<Q>; facet?: ColumnOf<Q>; top?: number; target?: number | ColumnOf<Q>;
