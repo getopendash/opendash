@@ -338,12 +338,12 @@ describe("a malformed ending", () => {
 });
 
 describe("a model's window", () => {
-  it("is its context less room to answer, and under its price line", () => {
+  it("is its context less room to answer, at most the working limit, and under its price line", () => {
     // Haiku 5.5 costs 5× past 100,000 input tokens.
     expect(inputWindow("claude-haiku-5-5")).toEqual({ limit: 95_000, target: 71_000, keepRecent: 20_000 });
-    // Not listed by name in the provider's docs: the smallest current window, 200k.
-    expect(inputWindow("claude-sonnet-5-5").limit).toBe(184_000);
-    expect(inputWindow("claude-fable-5-1").limit).toBe(984_000);
+    // Room for a million, and a working limit well under it: every step reads the conversation back.
+    expect(inputWindow("claude-sonnet-5-5").limit).toBe(300_000);
+    expect(inputWindow("claude-fable-5-1").limit).toBe(300_000);
   });
 });
 
