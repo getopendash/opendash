@@ -12,7 +12,7 @@ minimumReleaseAgeExclude:
 # Next.js, Zod and undici everywhere. happy-dom is only vitest's optional peer (no test runs in it);
 # 21.0.4 is the first version without the open advisories.
 overrides:
-  next: 16.4.1
+  next: 16.4.6
   zod: 4.6.6
   undici: 7.30.1
   happy-dom: 21.0.4
