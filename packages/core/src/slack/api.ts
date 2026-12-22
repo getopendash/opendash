@@ -130,28 +130,57 @@ type ChannelRow = {
 /** A channel people outside the workspace's company read (Slack Connect): routines never post there. */
 const external = (c: ChannelRow) => Boolean(c.is_ext_shared || c.is_pending_ext_shared);
 
-/**
- * The channels a routine can name (public ones, and private ones the bot was invited to), not archived and not shared
- * with another company; those the bot is in first. At most 1,000.
- */
-export async function listSlackChannels(token: string, fetchImpl: SlackFetch = fetch): Promise<SlackChannel[]> {
-  const out: SlackChannel[] = [];
+/** Pages of channels read at most, per list: 200 a page (Slack may send fewer), so about 1,000. */
+const CHANNEL_PAGES = 5;
+
+/** Every page of one channel list (`conversations.list`, `users.conversations`), up to CHANNEL_PAGES. */
+async function channelPages(
+  token: string,
+  method: string,
+  fetchImpl: SlackFetch,
+): Promise<{ rows: ChannelRow[]; more: boolean }> {
+  const rows: ChannelRow[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < 5; page++) {
+  for (let page = 0; page < CHANNEL_PAGES; page++) {
     const found = await slackApi<{ channels?: ChannelRow[]; response_metadata?: { next_cursor?: string } }>(
       token,
-      "conversations.list",
+      method,
       { types: "public_channel,private_channel", exclude_archived: "true", limit: "200", cursor },
       fetchImpl,
     );
-    for (const c of found.channels ?? []) {
-      if (external(c)) continue;
-      out.push({ id: c.id, name: c.name, private: Boolean(c.is_private), member: Boolean(c.is_member) });
-    }
+    rows.push(...(found.channels ?? []));
     cursor = found.response_metadata?.next_cursor || undefined;
-    if (!cursor) break;
+    if (!cursor) return { rows, more: false };
   }
-  return out.sort((a, b) => Number(b.member) - Number(a.member) || a.name.localeCompare(b.name));
+  return { rows, more: true };
+}
+
+/**
+ * The channels a routine can name (public ones, and private ones the bot was invited to), not archived and not shared
+ * with another company; those the bot is in first. The bot's own come from `users.conversations`, so every one is
+ * there however big the workspace; the rest are the first ~1,000 Slack lists, there only to say "invite it first".
+ * `more` says the workspace has channels past those.
+ */
+export async function listSlackChannels(
+  token: string,
+  fetchImpl: SlackFetch = fetch,
+): Promise<{ channels: SlackChannel[]; more: boolean }> {
+  const [mine, all] = await Promise.all([
+    channelPages(token, "users.conversations", fetchImpl),
+    channelPages(token, "conversations.list", fetchImpl),
+  ]);
+  const byId = new Map<string, SlackChannel>();
+  for (const c of mine.rows) {
+    if (!external(c)) byId.set(c.id, { id: c.id, name: c.name, private: Boolean(c.is_private), member: true });
+  }
+  for (const c of all.rows) {
+    if (external(c) || byId.has(c.id)) continue;
+    byId.set(c.id, { id: c.id, name: c.name, private: Boolean(c.is_private), member: Boolean(c.is_member) });
+  }
+  const channels = [...byId.values()].sort(
+    (a, b) => Number(b.member) - Number(a.member) || a.name.localeCompare(b.name),
+  );
+  return { channels, more: all.more };
 }
 
 /**

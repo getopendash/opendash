@@ -17,7 +17,7 @@ import {
 } from "@heroui/react";
 import type { ComposerChoices, MetricChoice } from "@opendash/core";
 import { displayMetric, type Sensitivity, type Weekday } from "@opendash/core/routines";
-import { ConditionTile, DayPicker, MetricPickRow, ThresholdPreview } from "@opendash/ui";
+import { ChannelPicker, ConditionTile, DayPicker, MetricPickRow, ThresholdPreview } from "@opendash/ui";
 import { Activity, ArrowLeftRight, Clock, DatabaseZap, Hash, Mail, Plus, Search, Target } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
@@ -565,11 +565,13 @@ function SlackRow({
   set,
   slack,
   canManage,
+  onRefreshSlack,
 }: {
   draft: Draft;
   set: Patch;
   slack: ComposerSlack;
   canManage: boolean;
+  onRefreshSlack?: () => Promise<void>;
 }) {
   const picked = draft.slack;
   const open = slack.kind === "ready" ? slack.channels.filter((c) => !picked.some((p) => p.channelId === c.id)) : [];
@@ -583,7 +585,7 @@ function SlackRow({
           ? null
           : slack.channels.some((c) => c.member)
             ? "No channel. Add one to post there too."
-            : "OpenDash isn't in a channel yet: /invite @opendash in one, then reload.";
+            : "OpenDash isn't in a channel yet: /invite @opendash in one, then refresh the list.";
   return (
     <div
       className={`flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-2.5 ${canManage ? "" : "opacity-70"}`}
@@ -617,32 +619,14 @@ function SlackRow({
           </span>
         ) : null}
       </div>
-      {canManage && slack.kind === "ready" && open.some((c) => c.member) ? (
-        <Dropdown>
-          <Button size="sm" variant="ghost">
-            <Plus className="size-3.5" aria-hidden />
-            Channel
-          </Button>
-          <Dropdown.Popover placement="bottom end" className="max-h-80 min-w-60">
-            <Dropdown.Menu
-              aria-label={`Channels in ${slack.teamName}`}
-              disabledKeys={open.filter((c) => !c.member).map((c) => c.id)}
-              onAction={(key) => {
-                const c = open.find((x) => x.id === String(key));
-                if (c?.member) set({ slack: [...picked, { teamId: slack.teamId, channelId: c.id, name: c.name }] });
-              }}
-            >
-              {open.map((c) => (
-                <Dropdown.Item key={c.id} id={c.id} textValue={c.name}>
-                  <Label>
-                    #{c.name}
-                    {c.member ? "" : " · invite @opendash first"}
-                  </Label>
-                </Dropdown.Item>
-              ))}
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-        </Dropdown>
+      {canManage && slack.kind === "ready" ? (
+        <ChannelPicker
+          channels={open}
+          workspace={slack.teamName}
+          more={slack.more}
+          onRefresh={onRefreshSlack}
+          onPick={(c) => set({ slack: [...picked, { teamId: slack.teamId, channelId: c.id, name: c.name }] })}
+        />
       ) : null}
     </div>
   );
@@ -657,6 +641,7 @@ export function Where({
   canManage,
   workspace,
   slack,
+  onRefreshSlack,
 }: {
   draft: Draft;
   set: Patch;
@@ -665,6 +650,8 @@ export function Where({
   canManage: boolean;
   workspace: string;
   slack: ComposerSlack;
+  /** Reads the Slack channels again, for one OpenDash was just invited to. */
+  onRefreshSlack?: () => Promise<void>;
 }) {
   const nameOf = (id: string) =>
     id === me ? "You" : (members.find((m) => m.userId === id)?.name ?? "Someone who left");
@@ -672,7 +659,7 @@ export function Where({
   const rest = members.filter((m) => !draft.userIds.includes(m.userId));
   return (
     <div className="flex flex-col gap-2">
-      <SlackRow draft={draft} set={set} slack={slack} canManage={canManage} />
+      <SlackRow draft={draft} set={set} slack={slack} canManage={canManage} onRefreshSlack={onRefreshSlack} />
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-2.5">
         <Mail className="size-4 shrink-0 text-muted" aria-hidden />
         <span className="w-14 shrink-0 text-body">Email</span>

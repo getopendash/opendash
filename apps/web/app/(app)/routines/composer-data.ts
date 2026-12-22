@@ -10,13 +10,14 @@ import { currentWorkspace } from "@/lib/workspace";
 
 /**
  * The connected Slack's channels (owners and admins post to them): read from Slack as the page opens, its token never
- * leaving the server. Slack slow or down, the rest of the composer still works.
+ * leaving the server, and again when the picker's Refresh asks (a channel just invited to). Slack slow or down, the rest of the composer still works.
  */
-async function composerSlack(orgId: string): Promise<ComposerSlack> {
+export async function composerSlack(orgId: string): Promise<ComposerSlack> {
   const w = await slackWorkspaceToken(slackDeps, orgId).catch(() => null);
   if (!w) return { kind: "off" };
   try {
-    return { kind: "ready", teamId: w.teamId, teamName: w.teamName, channels: await listSlackChannels(w.token) };
+    const { channels, more } = await listSlackChannels(w.token);
+    return { kind: "ready", teamId: w.teamId, teamName: w.teamName, channels, more };
   } catch {
     return { kind: "problem", message: "Slack couldn't be reached to list its channels. Reload to try again." };
   }
