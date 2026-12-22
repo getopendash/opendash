@@ -77,10 +77,15 @@ export const Plan = z
       .default([]),
     pages: z.array(PlanPage).min(1).max(PLAN_LIMITS.pages),
     /**
-     * What its data can't do yet, said before Build it: "Usage isn't linked to accounts, so usage per
-     * customer can't be drawn; it shows usage for all customers instead." At most four, each a sentence.
+     * How it will look, in the analyst's own words: its colours, its type, how the page is laid out and the one thing
+     * it's remembered by. Decided before the code, shown on the card, and what it's built from (absent on older plans).
      */
-    notes: z.array(z.string().trim().min(1).max(240)).max(4).optional(),
+    design: z.string().trim().min(1).max(900).optional(),
+    /**
+     * What its data can't do yet, said before Build it: "Usage isn't linked to accounts, so usage per
+     * customer can't be drawn; it shows usage for all customers instead." Each a sentence.
+     */
+    notes: z.array(z.string().trim().min(1).max(240)).max(8).optional(),
     /**
      * What the analyst took from a picture or file the person attached: its pages, each piece matched to
      * a section kind (or a custom part where none fits), its look, and what the data has, will use instead, or lacks.
@@ -143,14 +148,20 @@ export const AppPlan = z
   .object({
     title: Plan.shape.title,
     purpose: Plan.shape.purpose,
-    datasets: Plan.shape.datasets,
+    datasets: Plan.shape.datasets.describe(
+      "What it reads, each by its name as the source has it (a dataset, a schema.table your SQL reads, a connected service); more words may follow the name",
+    ),
+    design: Plan.shape.design.describe(
+      "For a new App, or a change to its look: the design you chose for this subject and these people, before any code. Its colours (name them), its type, how the page is laid out at full width and on a phone, and the one thing it's remembered by",
+    ),
     filters: Plan.shape.filters,
     pages: z
       .array(z.object({ id: id("p"), title: label, sections: z.array(AppPiece).min(1).max(PLAN_LIMITS.sections) }))
       .min(1)
       .max(PLAN_LIMITS.pages),
-    notes: Plan.shape.notes,
-    reference: Plan.shape.reference,
+    // Nothing to say, or nothing attached, is also written as null: never a reason to write the whole plan again.
+    notes: Plan.shape.notes.nullable(),
+    reference: Plan.shape.reference.nullable(),
   })
   .superRefine((p, ctx) => {
     const seen = new Set<string>();

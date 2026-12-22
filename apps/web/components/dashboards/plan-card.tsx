@@ -530,6 +530,14 @@ export function DashboardPlanCard({
         ) : null}
       </div>
 
+      {plan.design ? (
+        // How it will look, before anything is built: the part a person can still change with a reply.
+        <section className="flex flex-col gap-0.5 text-small" aria-label="How it will look">
+          <span className="font-medium">How it will look</span>
+          <p className="whitespace-pre-line text-muted">{plan.design}</p>
+        </section>
+      ) : null}
+
       {plan.reference ? (
         // What it took from the person's reference, before the plan it led to.
         <section className="flex flex-col gap-2 rounded-xl border border-border px-3 py-2.5" aria-label="What I took">

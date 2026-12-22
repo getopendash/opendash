@@ -10,12 +10,12 @@ import type { BuiltinSkill } from "./index";
 export const reactAppCraft: BuiltinSkill = {
   name: "react-app-craft",
   title: "React App craft",
-  version: 5,
+  version: 6,
   description:
     "Writing or changing an App's code: its files, responsive layout, states, accessibility, and the @opendash/app API",
   body: `## Files
 
-- \`/App.tsx\`: the page (its default export). Its frame and the order of what's on it; small.
+- \`/App.tsx\`: the page (its default export); small.
 - \`/pages/Name.tsx\`: a screen of an App with several (Today, Customers, Customer), named exports; App.tsx switches between them.
 - \`/components/Name.tsx\`: one piece each (Queue, AccountPanel, RenewalChart), named exports.
 - \`/lib/name.ts\` (or \`.tsx\`): helpers (formatting a duration, ranking rows); \`/hooks/useName.ts\`: a hook several pieces share.
@@ -40,7 +40,6 @@ The App is drawn full width, beside the analyst (about 700–800px), and on a ph
 - Columns are \`minmax(0,1fr)\` (never a bare \`1fr\` that a long word can widen); fixed widths only for a list's or rail's column.
 - Every grid or flex child that holds text gets \`min-w-0\`; text truncates (\`truncate\`, with \`title\` for the full text) or wraps; numbers never truncate.
 - A list or table that can grow scrolls inside a bounded height (\`max-h-[32rem] overflow-y-auto\`), not the page sideways.
-- Side by side only pieces of the same kind and about the same height (two charts, two short lists), in one grid row so they end together. A chart and a table, a short piece and a long one: one below the other, full width (a chart beside a long table leaves a gap under the chart).
 - Check it in your head at 390px, 760px and 1280px before you save: what stacks, what scrolls, what truncates.
 
 ## The kit's pieces, inside your design
@@ -81,7 +80,7 @@ An App opens as fast as its slowest query when a screen asks for everything toge
 Every figure from the data is drawn with \`<Value of={q.cell(i, "column")} format="money" />\` (or a Chart or DataGrid): it formats, and a press opens the rows behind it. \`cell\` takes the row's index in \`q.rows\` (\`q.rows.map((row, i) => …)\`), never the row. \`format="percent"\` takes a fraction (0.42 draws 42%); money is drawn in dollars. Never type a number into the code, never compute one with plain arithmetic for display: \`derive()\` keeps it traced. \`format()\` is for text around a value, not for the value itself.
 
 The save refuses what looks like typed data, so don't write it:
-- an array of three or more numbers (\`[25, 50, 100]\`: page sizes go in the manifest's \`rows.pageSizes\`, not a \`pageSizes\` prop), or three or more objects that each hold a number as data (a layout number such as a width is fine);
+- an array of three or more numbers (positions counted from 0 or 1, a scale in even steps from 0 and a list's page sizes are fine), or three or more objects that each hold a number as data (a layout number such as a width is fine);
 - a figure in text or in a \`title\`, \`label\`, \`subtitle\`, \`hint\` or \`placeholder\`: money ("$5"), a percentage ("10%"), a number with separators ("1,000") or a decimal ("2.5"). A plain whole number ("Top 10", a year) is fine.
 
 ## Accessibility

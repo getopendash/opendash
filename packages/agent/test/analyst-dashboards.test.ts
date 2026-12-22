@@ -206,6 +206,56 @@ describe("the analyst builds dashboards", () => {
     expect(await outcomeOf(q.runId)).toMatchObject({ kind: "answer" });
   });
 
+  it("takes a plan in a person's words, shows its look, and hands it back where building starts", async () => {
+    const thread = (await ask("A desk App for the accounts team")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const design = "Paper white, one deep green, a serif for names; a single column that reads like a letter.";
+    const { model: planner } = scripted([
+      step(
+        call("dashboard_plan", {
+          plan: {
+            ...PLAN.plan,
+            title: "Letters",
+            design,
+            // Named in words, and more said about it than its name; nothing attached, written as null.
+            datasets: ["Open accounts (the accounts dataset, test ones left out)", "tickets: those still open"],
+            notes: ["One.", "Two.", "Three.", "Four.", "Five."],
+            reference: null,
+          },
+        }),
+      ),
+    ]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const outcome = await outcomeOf(planned.runId);
+    expect(outcome).toMatchObject({
+      kind: "dashboard_plan",
+      design,
+      notes: ["One.", "Two.", "Three.", "Four.", "Five."],
+    });
+    expect(outcome).not.toHaveProperty("reference");
+
+    const built = await ask("Build it", { threadId: thread });
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step(
+        call("answer", {
+          status: "cannot_answer",
+          markdown: "Letters is listed, and nothing is on it yet.",
+          interpretation: [],
+          caveats: [],
+        }),
+      ),
+    ]);
+    await run(model, built.runId);
+    expect(JSON.parse(lastResult(prompts[1]))).toMatchObject({
+      plan: {
+        title: "Letters",
+        design,
+        screens: [{ title: "Overview", pieces: expect.arrayContaining(["Accounts: every account, newest first"]) }],
+      },
+    });
+  });
+
   it("builds it on Build it: a refused manifest keeps nothing published, then the manifest, then its page", async () => {
     const q = await ask("Build it", { threadId });
     let firstRevision = "";
@@ -303,7 +353,37 @@ describe("the analyst builds dashboards", () => {
           call("dashboard_save", {
             dashboard_id: dashboardId,
             base: opened,
-            edits: [{ file: "/App.tsx", old: "Pick a customer", new: "x" }],
+            set: [{ path: "description", value: "New this period" }],
+            edits: [
+              // Given at another depth than the file's, as a model often copies it.
+              { file: "/App.tsx", old: '  <DataGrid query="q_list" />\n  <p className', new: "never half a line" },
+              {
+                file: "/App.tsx",
+                old: "Pick an account in the list.",
+                new: "Pick an account to see it here.",
+              },
+            ],
+          }),
+        );
+      },
+      // The page is as it was; the change that fit waits as work, and only the one that didn't is sent again.
+      async () => {
+        const between = await s.tenant((tx) =>
+          dashboards.workingCopy(tx, { orgId: s.orgId, userId: s.userId }, dashboardId),
+        );
+        expect((between?.files ?? {})["/App.tsx"]).toContain("Pick an account in the list.");
+        expect((between?.work?.files ?? {})["/App.tsx"]).toContain("Pick an account to see it here.");
+        return step(
+          call("dashboard_save", {
+            dashboard_id: dashboardId,
+            base: opened,
+            edits: [
+              {
+                file: "/App.tsx",
+                old: '<DataGrid query="q_list" />\n',
+                new: '<DataGrid query="q_list" striped={false} />\n',
+              },
+            ],
           }),
         );
       },
@@ -312,12 +392,11 @@ describe("the analyst builds dashboards", () => {
           call("dashboard_save", {
             dashboard_id: dashboardId,
             base: opened,
-            set: [{ path: "description", value: "New this period" }],
             edits: [
               {
                 file: "/App.tsx",
-                old: "Pick an account in the list.",
-                new: "Pick an account to see it here.",
+                old: '<DataGrid query="q_list" striped={false} />',
+                new: '<DataGrid query="q_list" />',
               },
             ],
           }),
@@ -325,9 +404,14 @@ describe("the analyst builds dashboards", () => {
       answered("The list is New this period, and the card says to pick one."),
     ]);
     expect((await run(model, q.runId))?.status).toBe("succeeded");
-    // An edit whose old text isn't there is refused, saying how to find it.
-    expect(lastResult(prompts[2])).toMatch(/doesn't contain that old text exactly/);
-    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    // The one whose old text isn't there is named, with the lines most like it.
+    expect(lastResult(prompts[2])).toMatch(
+      /One change of this call didn't fit.*with the 1 edit that fit.*edit 1 \(\/App\.tsx\)/,
+    );
+    expect(lastResult(prompts[2])).toMatch(/Closest, lines \d+–\d+ are:.*DataGrid query/);
+    // A problem in the code shows its line.
+    expect(lastResult(prompts[3])).toMatch(/striped.*<DataGrid query=\\"q_list\\" striped=\{false\} \/>/);
+    expect(lastResult(prompts[4])).toContain('"saved":"draft"');
     const after = await s.tenant((tx) => dashboards.workingCopy(tx, { orgId: s.orgId, userId: s.userId }, dashboardId));
     expect(JSON.stringify(after?.definition)).toContain("New this period");
     expect((after?.files ?? {})["/App.tsx"]).toContain("Pick an account to see it here.");

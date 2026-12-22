@@ -107,6 +107,7 @@ async function dashboardPlan(deps: AgentDeps, run: ClaimedRun): Promise<RunOutco
     filters: p.filters ?? [],
     ...(p.nav ? { nav: p.nav } : {}),
     pages: p.pages,
+    ...(p.design ? { design: p.design } : {}),
     ...(p.notes?.length ? { notes: p.notes } : {}),
     ...(p.reference ? { reference: { ...p.reference, data: p.reference.data ?? [] } } : {}),
     custom: p.pages.flatMap((page) => page.sections.filter((s) => s.kind === "custom").map((s) => s.title)),

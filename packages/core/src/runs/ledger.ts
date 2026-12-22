@@ -1180,6 +1180,8 @@ export interface DashboardPlanOutcome {
   purpose: string;
   /** What it reads: datasets, or tables its own SQL reads (absent on older plans). */
   datasets?: string[];
+  /** How it will look, in the analyst's words (absent on older plans). */
+  design?: string;
   /** What its data can't do yet, said before Build it. */
   notes?: string[];
   filters?: { id: string; kind: string; label: string }[];

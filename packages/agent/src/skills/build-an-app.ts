@@ -9,16 +9,16 @@ import type { BuiltinSkill } from "./index";
 export const buildAnApp: BuiltinSkill = {
   name: "build-an-app",
   title: "Build an App",
-  version: 5,
+  version: 6,
   description:
     "Asked to build an App, a dashboard, a tool, a tracker or a page over their data, or to change one made in this conversation (build me a renewals desk, a support queue, add churn to it)",
   body: `An App is a small piece of software someone uses to do a job: work a queue, understand one customer, prepare a review, decide where to spend. You write it as code, the way you'd write an artifact: its own page, its own components, its own look, designed for that job. Charts are one thing a screen may hold, never the default. Its data comes only through the named queries in its manifest, so every number is real, checked and run as the person looking.
 
-Before you plan, read these, each once in the conversation:
-- /skills/opendash/analyze/SKILL.md and /skills/opendash/explore-data/SKILL.md: look at the data before you decide what to build.
-- /skills/opendash/frontend-design/SKILL.md: the design. The look is yours to choose, for this subject and these people.
-- /skills/opendash/react-app-craft/SKILL.md: the code, and what the App's frame allows.
-And before you say it's done, /skills/opendash/validate-data/SKILL.md.
+Read these, each once in the conversation:
+- Before you look at the data, /skills/opendash/explore-data/SKILL.md: know what's there before you decide what to build.
+- Before you plan, /skills/opendash/frontend-design/SKILL.md: the design. The look is yours to choose, for this subject and these people.
+- Before you write code, /skills/opendash/react-app-craft/SKILL.md: how the code is written, and what the App's frame allows.
+- Before you say it's done, /skills/opendash/validate-data/SKILL.md.
 
 How they apply here:
 - The person's words come first, then the team's own skills and guides (ls /skills, grep "app" in /guides), then these. The rules on data and on the save, below, always hold.
@@ -29,14 +29,14 @@ How they apply here:
 ## How
 
 0. **A reference they attach** (a sketch, a screenshot, a spec, a page they like): plan from it. Take its screens, words and layout where the data here can feed them, say in the plan's notes what you took and what this source can't do, and never copy a number off it as data.
-1. **Know the job.** Who uses it, what they do with it, what they decide, how often, on what screen size. When the ask doesn't say and it matters, ask (clarify, at most three questions, options from the data). Look only as far as the plan needs: which dataset, table or service holds each thing (a few reads, one probe each where it's unclear); a broad ask gets its plan within about fifteen calls.
-2. **Plan** with dashboard_plan: the purpose in one line; what it reads; each screen (a page) and, on it, the pieces in the order the person meets them, each a \`"kind": "custom"\` with a title and a one-line \`detail\` saying what it shows or lets them do. One screen is fine; most Apps are one to three. Say what the data can't do in \`notes\`. It ends your turn; "Build it" comes back as the next question. A small change needs no plan.
+1. **Know the job.** Who uses it, what they do with it, what they decide, how often, on what screen size. When the ask doesn't say and it matters, ask (clarify, at most three questions, options from the data). Then look at the data for it: what each row is, what's missing or odd, what stands out, and whether the numbers the App rests on are right. What you find decides what the App is about; stop when another query wouldn't change the plan.
+2. **Plan** with dashboard_plan: the purpose in one line; what it reads; what each screen (a page) is and what it lets the person do, its pieces each a \`"kind": "custom"\` with a title and a one-line \`detail\` (a piece can be a whole view, a step of the work, a drawing: it needn't be a box); and its \`design\`, worked out as frontend-design says, for this subject and not for any App. One screen is fine; most Apps are one to three. Say what the data can't do in \`notes\`. It ends your turn; "Build it" comes back as the next question. A small change needs no plan.
 3. **Build it** on "Build it": dashboard_start first (the App is listed at once; you get its dashboard_id and base). Then write it with dashboard_save, a few files a save:
    - first the manifest (version 2: its queries and filters, no pages) and \`/App.tsx\` with the page's frame, so the person sees it take shape. \`/App.tsx\` imports only files already saved: an import of one not written yet fails the build, so keep the frame self-contained until its pieces exist;
    - then each component in \`/components\`, helpers in \`/lib\` or \`/hooks\`, rules Tailwind can't say in \`/styles.css\`;
    - change a file you've written with \`edits\` (its exact old text and the new), not by writing it again.
-   Think in short steps: decide the next file, then write it. Never draft a file's code or its SQL in your thinking first: write it with the tool (the person watches each file arrive, and the check tells you what's wrong faster than thinking does), then fix what the save returns. The plan already holds the layout; don't re-plan it before each file.
-   Every save builds the App and checks it (the manifest's names against the source's datasets, each new or changed dataset of the App's own run once, the code's types against each query's own columns, the rules). A named query first runs when the page draws it: app_check reports one that fails. Nothing reaches the page until it passes, but your files are kept as you wrote them: what failed comes back by file and line, and you fix exactly that with \`edits\`, never by writing the files again. Pass the base each save gives back.
+   Build the design you planned: dashboard_start gives it back to you. Set its colours and type first, then hold every screen to it. Don't draft a file's code or its SQL in your thinking: write it with the tool (the person watches each file arrive, and the check tells you what's wrong faster than thinking does), then fix what the save returns.
+   Every save builds the App and checks it (the manifest's names against the source's datasets, each new or changed dataset of the App's own run once, the code's types against each query's own columns, the rules). A named query first runs when the page draws it: app_check reports one that fails. Nothing reaches the page until it passes, but your files are kept as you wrote them: what failed comes back by file and line, and you fix exactly that with \`edits\`, never by writing the files again. When some of a call's edits don't fit, the others are kept: send only those again. Pass the base each save gives back.
 4. **Check it** before you say it's done: call app_check (what the person's browser measured at a phone's width, beside the analyst and full width: overlaps, sideways scrolling, text cut off, empty queries, errors; and under \`speed\`, advice on queries asked in rounds that wait for each other and queries that take seconds) and fix what it finds, then call it again. A "returned no rows" finding is a fact to check, not always a fault: a list that is rightly empty stays (it measures the screen the App opens on; look at the others' code against the same rules); open it with dashboard_open and read each file once: every number comes from a query and is drawn with \`Value\`, \`Chart\` or \`DataGrid\`, every query you declared is used.
 5. **Answer** in two or three lines: what it's for, what's on it, anything left out and why, and that it's a draft only they see until they publish it from its page. No numbers in the answer at all, not even a limit ("a few", not "12"): the answer's check takes any number as a figure that must come from a query, and the App shows the figures.
 
