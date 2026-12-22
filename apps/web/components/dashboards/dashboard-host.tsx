@@ -24,6 +24,7 @@ import { MAX_ATTACHED } from "@/components/ask/attach-picker";
 import { usePanelIfAny } from "@/components/panel/panel-context";
 import { api } from "@/lib/api";
 import { pickedSelection, selectionGate } from "@/lib/app-selection";
+import { type FrameCall, readOnly } from "@/lib/frame-calls";
 import { clearSettled, markSettled, openCount, openMs } from "./app-settled";
 import { setPicking, usePicking } from "./select-mode";
 
@@ -259,10 +260,13 @@ export function DashboardHost({
       const m = e.data as { jsonrpc?: string; id?: number; method?: string; params?: unknown };
       if (m?.jsonrpc !== "2.0") return;
       if (m.method === FRAME_METHODS.call && typeof m.id === "number") {
-        const call = m.params as {
-          name?: string;
-          arguments?: { revision?: string; requests?: unknown[]; retry?: boolean };
-        };
+        const asked = (m.params ?? {}) as FrameCall;
+        // A hidden copy that only measures the page reads, and does nothing else.
+        const call = probeRef.current ? readOnly(asked) : asked;
+        if (!call) {
+          post({ jsonrpc: "2.0", id: m.id, error: { message: "This copy only reads." } });
+          return;
+        }
         // A worked-in list's records: read, or one changed, under the revision this page sent.
         if (call.name === DASHBOARD_TOOLS.work && call.arguments?.revision === draw.revision) {
           const a = call.arguments as {
