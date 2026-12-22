@@ -128,21 +128,6 @@ function directTables(node: unknown, out: TableRef[]) {
 
 const aliasOf = (n: Node | undefined) => n?.alias as { aliasname?: string; colnames?: unknown[] } | undefined;
 
-/** The names a FROM entry binds: what a `t.*` of the same SELECT can mean. */
-function boundNames(node: unknown, out: Set<string>) {
-  const n = node as Node;
-  const [kind, raw] = Object.entries(n ?? {})[0] ?? [];
-  const entry = raw as Node | undefined;
-  if (!kind || !entry || typeof entry !== "object") return;
-  const name = aliasOf(entry)?.aliasname ?? (kind === "RangeVar" ? (entry.relname as string) : undefined);
-  if (name) out.add(name);
-  if (kind === "RangeTableSample") boundNames(entry.relation, out);
-  if (kind === "JoinExpr") {
-    boundNames(entry.larg, out);
-    boundNames(entry.rarg, out);
-  }
-}
-
 /**
  * Columns given other names where they're read: a table's (`users u(a, b)`), a whole join's (`(a join b) j`), and the
  * ones a join matches on (`using (email) as k`). The new names say nothing of the columns behind them, so every column
@@ -171,9 +156,9 @@ function renamed(node: unknown, info: StatementInfo, isTable: (t: TableRef) => b
  * Collects the columns and stars an expression hands on (a select list's entry, a VALUES row, what a FROM entry is made
  * of), skipping what's inside count(), a join's condition, and queries inside it, which are read as their own SELECT.
  */
-function returned(node: unknown, info: StatementInfo, from: TableRef[], bound: ReadonlySet<string>) {
+function returned(node: unknown, info: StatementInfo, from: TableRef[]) {
   if (Array.isArray(node)) {
-    for (const n of node) returned(n, info, from, bound);
+    for (const n of node) returned(n, info, from);
     return;
   }
   if (!node || typeof node !== "object") return;
@@ -185,16 +170,14 @@ function returned(node: unknown, info: StatementInfo, from: TableRef[], bound: R
       const fields = ((raw as Node).fields as unknown[] | undefined) ?? [];
       if (fields.some((f) => (f as Node)?.A_Star !== undefined)) {
         const parts = names(fields);
-        const qualifier = parts.length ? (parts.at(-1) as string) : null;
-        // A star over a table of the query around this one (a lateral `select u.*`): its FROM isn't here.
-        info.stars.push({ qualifier, from, ...(qualifier && !bound.has(qualifier) ? { outer: true as const } : {}) });
+        info.stars.push({ qualifier: parts.length ? (parts.at(-1) as string) : null, from });
         continue;
       }
       const ref = columnRef({ ColumnRef: raw });
       if (ref) info.returned.push(ref);
       continue;
     }
-    returned(raw, info, from, bound);
+    returned(raw, info, from);
   }
 }
 
@@ -269,11 +252,9 @@ export async function validatePostgres(sql: string): Promise<StatementCheck> {
     for (const f of from) directTables(f, direct);
     const isTable = (t: TableRef) => t.schema !== null || !visible.has(t.name);
     const tables = direct.filter(isTable);
-    const bound = new Set<string>();
-    for (const f of from) boundNames(f, bound);
-    for (const target of (node.targetList as unknown[] | undefined) ?? []) returned(target, info, tables, bound);
-    returned(node.valuesLists, info, tables, bound);
-    returned(from, info, tables, bound);
+    for (const target of (node.targetList as unknown[] | undefined) ?? []) returned(target, info, tables);
+    returned(node.valuesLists, info, tables);
+    returned(from, info, tables);
     for (const f of from) renamed(f, info, isTable);
     for (const branch of [node.larg, node.rarg]) {
       if (branch && typeof branch === "object") selectStmt(branch as Node, visible);

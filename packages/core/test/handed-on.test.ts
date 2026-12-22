@@ -71,6 +71,14 @@ const WAYS: Record<"postgres" | "clickhouse" | "mysql", [string, string][]> = {
       "select v.x from {p}public.users u, lateral (values ('a') union all values (u.email)) v(x)",
     ],
     [
+      "a name a join's alias hides",
+      "select u.id, concat(s.a, s.b, s.c, s.d) as x from {p}public.users u, lateral (select u.* from ({p}public.plans u cross join (select 1 as one) o) j) s(a, b, c, d)",
+    ],
+    [
+      "a table named with its schema, under another's alias",
+      "select concat(s.a, s.b, s.c, s.d) as x from {p}public.users, lateral (select public.users.* from {p}public.plans users) s(a, b, c, d)",
+    ],
+    [
       "json made into a table",
       "select u.id, j.x from {p}public.users u, lateral json_table(jsonb_build_array(u.email), '$[*]' columns (x text path '$')) j",
     ],
@@ -133,6 +141,22 @@ const WAYS: Record<"postgres" | "clickhouse" | "mysql", [string, string][]> = {
       "select u.id, concat(v.email, '') as x from {p}public.users u, lateral (select u.*) v",
     ],
     ["a quoted table's column", "select `u`.`id`, lower(`u`.`email`) as x from {p}public.users `u`"],
+    [
+      "a join in brackets",
+      "select concat(t.email, '') as x from (select * from ({p}public.users u join {p}public.plans p on true)) t",
+    ],
+    [
+      "a join in brackets beside a table",
+      "select concat(t.email, '') as x from (select * from (select 1 as one) o join ({p}public.users u join {p}public.plans p on true) on true) t",
+    ],
+    [
+      "two tables in brackets",
+      "select concat(t.email, '') as x from (select * from ({p}public.users u, {p}public.plans p)) t",
+    ],
+    [
+      "a quoted name of the query around it",
+      "select concat(v.email, '') as x from {p}public.users u, lateral (select `u`.* from {p}public.plans p) v",
+    ],
     ["a quoted table's every column", "select `u`.* from {p}public.users `u`"],
     ["a column with its database", "select id, lower({p}public.users.email) as x from {p}public.users"],
   ],
@@ -160,7 +184,7 @@ const HARMLESS: Record<"postgres" | "clickhouse" | "mysql", [string, string][]> 
     ["a query with renamed columns", "select t.a, t.b from (select id, account_id from {p}public.users) t(a, b)"],
     [
       "a named query like the table, every column",
-      "with users as (select id, account_id from {p}public.users) select users.* from users",
+      "with users as (select id, account_id from {p}public.users) select * from users",
     ],
     [
       "a query around another's columns",
@@ -180,6 +204,10 @@ const HARMLESS: Record<"postgres" | "clickhouse" | "mysql", [string, string][]> 
   ],
   mysql: [
     ["every column of a query", "select t.* from (select id, account_id from {p}public.users) t"],
+    [
+      "a join in brackets, matched on personal data",
+      "select a.id, count(*) as n from ({p}public.accounts a join {p}public.users u on u.account_id = a.id and u.email like '%.com') group by a.id",
+    ],
     [
       "a lateral count",
       "select a.id, s.n from {p}public.accounts a, lateral (select count(*) as n from {p}public.users u where u.account_id = a.id) s",
