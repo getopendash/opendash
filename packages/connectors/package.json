@@ -16,7 +16,7 @@
   "dependencies": {
     "@clickhouse/client": "1.25.0",
     "libpg-query": "18.2.2",
-    "mysql2": "3.24.6",
+    "mysql2": "3.25.0",
     "node-sql-parser": "5.4.0",
     "postgres": "3.4.9"
   },
