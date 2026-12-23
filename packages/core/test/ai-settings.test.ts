@@ -83,7 +83,9 @@ describe("OpenDash, the deployment's own", () => {
     expect(opendash).toMatchObject({ state: "working", via: "direct", message: null });
     expect(opendash?.models.map((m) => [m.id, m.picked])).toEqual([
       ["claude-sonnet-5-5", true],
+      ["claude-sonnet-5-6", false],
       ["claude-opus-5-5", true],
+      ["claude-opus-5-6", false],
       ["claude-haiku-5-5", true],
       ["claude-fable-5-1", true],
     ]);

@@ -13,10 +13,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/amazon-bedrock": "5.0.139",
-    "@ai-sdk/anthropic": "4.0.102",
+    "@ai-sdk/amazon-bedrock": "5.0.170",
+    "@ai-sdk/anthropic": "4.0.127",
     "@ai-sdk/google": "4.0.118",
-    "@ai-sdk/google-vertex": "5.0.138",
+    "@ai-sdk/google-vertex": "5.0.171",
     "@ai-sdk/openai": "4.0.115",
     "@ai-sdk/otel": "1.0.170",
     "@opendash/apps": "workspace:*",

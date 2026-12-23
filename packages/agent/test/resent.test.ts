@@ -67,8 +67,8 @@ const ask = (text: string, more: { threadId?: string; attachments?: { kind: "das
   );
 
 /** One run answered from a script; what Claude was sent, and how it ended. */
-async function answer(runId: string, script: (Reply | ((sent: Sent) => Reply))[]) {
-  const it = claude(MODEL, script);
+async function answer(runId: string, script: (Reply | ((sent: Sent) => Reply))[], model = MODEL) {
+  const it = claude(model, script);
   const deps: AgentDeps = {
     withTenant: s.deps.withTenant,
     secrets: s.secrets,
@@ -123,6 +123,20 @@ describe("a follow-up", () => {
     // Within a run too: each step sends what the last one did, and more.
     startsWith(second.sent[1], second.sent[0]);
   });
+
+  it.each(["claude-sonnet-5-6", "claude-opus-5-6"])(
+    "does so on %s, whose thinking comes late or without a word",
+    async (model) => {
+      const q1 = await ask("Which countries are our accounts in?");
+      const first = await answer(q1.runId, [{ ...looked, think: "" }, said("Several.")], model);
+      expect(first).toMatchObject({ status: "succeeded", refusals: [] });
+      const q2 = await ask("And the newest ones?", { threadId: q1.threadId });
+      const second = await answer(q2.runId, [looked, said("The same ones.")], model);
+      expect(second).toMatchObject({ status: "succeeded", refusals: [] });
+      startsWith(second.sent[0], first.sent.at(-1));
+      expect(thoughts(second.sent[0]).map((b) => b.thinking)).toEqual(["", "That's enough to answer."]);
+    },
+  );
 
   it("does so after a call whose input was no object at all", async () => {
     const q1 = await ask("How many accounts are there?");

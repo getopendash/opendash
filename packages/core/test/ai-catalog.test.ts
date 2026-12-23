@@ -19,7 +19,7 @@ import {
 } from "../src";
 
 // Trimmed from the public lists (https://ai-gateway.vercel.sh/v1/models and https://openrouter.ai/api/v1/models,
-// read 2026-10-20): the allowlisted ids and the near names around them.
+// read 2026-10-20; the 5.6 models 2026-12-23): the allowlisted ids and the near names around them.
 const GATEWAY = [
   "anthropic/claude-fable-5",
   "anthropic/claude-fable-5.1",
@@ -29,9 +29,13 @@ const GATEWAY = [
   "anthropic/claude-opus-5-fast",
   "anthropic/claude-opus-5.5",
   "anthropic/claude-opus-5.5-fast",
+  "anthropic/claude-opus-5.6",
+  "anthropic/claude-opus-5.6-batch",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-sonnet-5.5",
   "anthropic/claude-sonnet-5.5-batch",
+  "anthropic/claude-sonnet-5.6",
+  "anthropic/claude-sonnet-5.6-batch",
   "google/gemini-3.1-pro-preview",
   "google/gemini-3.1-pro-preview-batch",
   "google/gemini-3.8-flash",
@@ -96,7 +100,9 @@ describe("a provider's list met with the allowlist", () => {
   it("finds every allowlisted model on the gateway by its listed id, and nothing near it", () => {
     expect(matchListed("gateway", GATEWAY)).toEqual({
       "claude-sonnet-5-5": "anthropic/claude-sonnet-5.5",
+      "claude-sonnet-5-6": "anthropic/claude-sonnet-5.6",
       "claude-opus-5-5": "anthropic/claude-opus-5.5",
+      "claude-opus-5-6": "anthropic/claude-opus-5.6",
       "claude-haiku-5-5": "anthropic/claude-haiku-5.5",
       "claude-fable-5-1": "anthropic/claude-fable-5.1",
       "gpt-6.1-sol": "openai/gpt-6.1-sol",

@@ -239,17 +239,17 @@ importers:
   packages/agent:
     dependencies:
       '@ai-sdk/amazon-bedrock':
-        specifier: 5.0.139
-        version: 5.0.139(zod@4.6.6)
+        specifier: 5.0.170
+        version: 5.0.170(zod@4.6.6)
       '@ai-sdk/anthropic':
-        specifier: 4.0.102
-        version: 4.0.102(zod@4.6.6)
+        specifier: 4.0.127
+        version: 4.0.127(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 4.0.118
         version: 4.0.118(zod@4.6.6)
       '@ai-sdk/google-vertex':
-        specifier: 5.0.138
-        version: 5.0.138(zod@4.6.6)
+        specifier: 5.0.171
+        version: 5.0.171(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 4.0.115
         version: 4.0.115(zod@4.6.6)
@@ -755,14 +755,14 @@ packages:
       react: ^16.8.0 || ^17.0.0-rc.1 || ^18.0.0 || ^19.0.0-rc.1
       react-dom: ^16.8.0 || ^17.0.0-rc.1 || ^18.0.0 || ^19.0.0-rc.1
 
-  '@ai-sdk/amazon-bedrock@5.0.139':
-    resolution: {integrity: sha512-33KveDxsdrnyKe3joryLY+Lx+yBNX8d655CZ61QiOPPcnA1MqYxQVNusnxQWYrO5HHaLwRdoASvRpPETrIc8Fg==}
+  '@ai-sdk/amazon-bedrock@5.0.170':
+    resolution: {integrity: sha512-hq6IkoHaQ72fCvi5/iOZuziyaMBqcbukkuXx4p+1/pSQgnaD6VUXrZbweWUhlE7LJHFUG9pVp8CXnGNqA1mBvg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: 4.6.6
 
-  '@ai-sdk/anthropic@4.0.102':
-    resolution: {integrity: sha512-uD7FjOP+f0/S5G38O1Qoi9SMKgHtcKXCLIqsQ5XIxZ8j9MCBRqUc0Rbyt6FZNqiu6r+M+whfunu4CvquE1hO2Q==}
+  '@ai-sdk/anthropic@4.0.127':
+    resolution: {integrity: sha512-xo74LjBLk4HirzCS8GmQSqngZv8+CXQ9MEsYVFlfAFew2y8PQhFnmNdmtSDC+ehcxWWMBj2l41c5lsy+c5GSdg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: 4.6.6
@@ -773,8 +773,8 @@ packages:
     peerDependencies:
       zod: 4.6.6
 
-  '@ai-sdk/google-vertex@5.0.138':
-    resolution: {integrity: sha512-K7CsjiYBdwveqzh4y5JCVvQmoktT0pmfxkwIe527R4GLTr4IUiwbBINJxqUUITPmeYK3oHatnAjIGVkkot1gJA==}
+  '@ai-sdk/google-vertex@5.0.171':
+    resolution: {integrity: sha512-atMQKeKsYgoYEeH/ViVIbBX58umoKMlg+7sSWOy5aBnL+9wTufmM9v8k+eUddUP1ddzoL60imc+B98j1o9ttbw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: 4.6.6
@@ -785,14 +785,26 @@ packages:
     peerDependencies:
       zod: 4.6.6
 
-  '@ai-sdk/openai-compatible@3.0.90':
-    resolution: {integrity: sha512-XIPiZ483cAnELGJ4xjYIqqnQWE/qRmL5YWx+1fFrVbA2yg1ioJAvv2Qs26bg21XwaxT3GSGIviBejKFqeZR/JQ==}
+  '@ai-sdk/google@4.0.148':
+    resolution: {integrity: sha512-rLtYY2acOT7MkSGSV0MVQvNtwd/aPhb6NFs7lCP3Qx3ojq4nYTdt2VJ1TLk5EwWpuVUhoXnRwpkOVDa4SOHDTg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: 4.6.6
+
+  '@ai-sdk/openai-compatible@3.0.111':
+    resolution: {integrity: sha512-5VyBdjLO/aXru/p0n9HOFM8l8n9dbAQeLkL+9a2XDDbBLu+WF3AAmasakmuKcrbE6CJEsE16pG3AXC//B/WNLw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: 4.6.6
 
   '@ai-sdk/openai@4.0.115':
     resolution: {integrity: sha512-q0tHPKxPLPwaTVY318Z/FvGWV98bnYrr2mqKz9qTtw4xwshykzkMZcxiSSv5K8y2152GSrB1ts9Up9l5J2w0qA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: 4.6.6
+
+  '@ai-sdk/openai@4.0.143':
+    resolution: {integrity: sha512-oOTeHQ2GNw4BoIvi8KbvrLWt6AsnB+n5cZnilH+XemARfMCUSQ/nutO6H2RVrDGc+DMAH0OAQT//9hBpRR9Buw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: 4.6.6
@@ -807,8 +819,18 @@ packages:
     peerDependencies:
       zod: 4.6.6
 
+  '@ai-sdk/provider-utils@5.0.98':
+    resolution: {integrity: sha512-p2vDkPKt9n/8OuP7LNnZWuNHKADkmEvkCZC0mZStFFduf4wdiAzKjBEogJfzYRzHQeLnmJVM5sV8Gn7ln/O1dw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: 4.6.6
+
   '@ai-sdk/provider@4.0.37':
     resolution: {integrity: sha512-4uPgZ3qiX/JaQFr0dQoibUzHImZit9u05ro2BxGUnJwU4fV28BOAbKUa2OjQvqtM1tMac3bTKkaXdyzGovQXqg==}
+    engines: {node: '>=22'}
+
+  '@ai-sdk/provider@4.0.43':
+    resolution: {integrity: sha512-DjOYOdZ3dzi5aexmgNpea2TXVOCFqgnfpMmOovSzo8QOXwVLHI4PiG6Xm6YPL283bcPzJ/lfv1QTtdD0HnzTmg==}
     engines: {node: '>=22'}
 
   '@alloc/quick-lru@5.3.0':
@@ -4540,6 +4562,7 @@ packages:
 
   tw-animate-css@1.4.0:
     resolution: {integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==}
+    deprecated: Versions prior to 1.5.0 are no longer maintained. Please update to version 1.5.0+
 
   type-fest@5.10.0:
     resolution: {integrity: sha512-NoSdpq/WEiAg5sjmBkmV/hfxv6HJH4NqPNrqjtSO5CwRmpsDfaf4begxW34KdJykH/l1yHtwBWQkCRdoXO8mPA==}
@@ -4838,21 +4861,21 @@ snapshots:
       react-transition-group: 4.4.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       use-sync-external-store: 1.7.0(react@19.3.1)
 
-  '@ai-sdk/amazon-bedrock@5.0.139(zod@4.6.6)':
+  '@ai-sdk/amazon-bedrock@5.0.170(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/anthropic': 4.0.102(zod@4.6.6)
-      '@ai-sdk/openai': 4.0.115(zod@4.6.6)
-      '@ai-sdk/provider': 4.0.37
-      '@ai-sdk/provider-utils': 5.0.79(zod@4.6.6)
+      '@ai-sdk/anthropic': 4.0.127(zod@4.6.6)
+      '@ai-sdk/openai': 4.0.143(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.98(zod@4.6.6)
       '@smithy/eventstream-codec': 4.5.2
       '@smithy/util-utf8': 4.5.2
       aws4fetch: 1.0.20
       zod: 4.6.6
 
-  '@ai-sdk/anthropic@4.0.102(zod@4.6.6)':
+  '@ai-sdk/anthropic@4.0.127(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.37
-      '@ai-sdk/provider-utils': 5.0.79(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.98(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/gateway@4.0.143(zod@4.6.6)':
@@ -4862,13 +4885,13 @@ snapshots:
       '@vercel/oidc': 3.2.0
       zod: 4.6.6
 
-  '@ai-sdk/google-vertex@5.0.138(zod@4.6.6)':
+  '@ai-sdk/google-vertex@5.0.171(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/anthropic': 4.0.102(zod@4.6.6)
-      '@ai-sdk/google': 4.0.118(zod@4.6.6)
-      '@ai-sdk/openai-compatible': 3.0.90(zod@4.6.6)
-      '@ai-sdk/provider': 4.0.37
-      '@ai-sdk/provider-utils': 5.0.79(zod@4.6.6)
+      '@ai-sdk/anthropic': 4.0.127(zod@4.6.6)
+      '@ai-sdk/google': 4.0.148(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 3.0.111(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.98(zod@4.6.6)
       google-auth-library: 11.3.4
       zod: 4.6.6
     transitivePeerDependencies:
@@ -4880,16 +4903,28 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.79(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/openai-compatible@3.0.90(zod@4.6.6)':
+  '@ai-sdk/google@4.0.148(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/provider': 4.0.37
-      '@ai-sdk/provider-utils': 5.0.79(zod@4.6.6)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.98(zod@4.6.6)
+      zod: 4.6.6
+
+  '@ai-sdk/openai-compatible@3.0.111(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.98(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/openai@4.0.115(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 4.0.37
       '@ai-sdk/provider-utils': 5.0.79(zod@4.6.6)
+      zod: 4.6.6
+
+  '@ai-sdk/openai@4.0.143(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.98(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/otel@1.0.170(zod@4.6.6)':
@@ -4909,7 +4944,19 @@ snapshots:
       undici: 7.30.1
       zod: 4.6.6
 
+  '@ai-sdk/provider-utils@5.0.98(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
+      zod: 4.6.6
+
   '@ai-sdk/provider@4.0.37':
+    dependencies:
+      json-schema: 0.4.0
+
+  '@ai-sdk/provider@4.0.43':
     dependencies:
       json-schema: 0.4.0
 

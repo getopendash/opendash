@@ -71,7 +71,7 @@ const event = (type: string, data: Record<string, unknown>) =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 
 let seq = 0;
-function streamed(sent: Sent, reply: Reply): string {
+function streamed(sent: Sent, reply: Reply, late: boolean): string {
   const out = [
     event("message_start", {
       message: {
@@ -101,8 +101,11 @@ function streamed(sent: Sent, reply: Reply): string {
       sent.messages.length,
       0,
     );
+    // The 5.6 models say nothing while they think but empty deltas, then all of the summary at once, or none of it.
+    const empty = { type: "thinking_delta", thinking: "" };
     block({ type: "thinking", thinking: "", signature: "" }, [
-      { type: "thinking_delta", thinking: reply.think },
+      ...(late ? [empty, empty] : []),
+      ...(reply.think ? [{ type: "thinking_delta", thinking: reply.think }] : []),
       { type: "signature_delta", signature: sign(at) },
     ]);
   }
@@ -140,7 +143,7 @@ export function claude(modelId: string, script: (Reply | ((sent: Sent) => Reply)
     const next = script[sent.length];
     sent.push(body);
     if (!next) throw new Error("The script ran out of replies.");
-    return new Response(streamed(body, typeof next === "function" ? next(body) : next), {
+    return new Response(streamed(body, typeof next === "function" ? next(body) : next, modelId.endsWith("-5-6")), {
       status: 200,
       headers: { "content-type": "text/event-stream" },
     });
