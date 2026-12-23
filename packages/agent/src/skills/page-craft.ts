@@ -56,7 +56,7 @@ OpenDash's own pieces (\`opendash.draw\`, \`opendash.chart\`) take \`--backgroun
 ${PAGE_DTS.trim()}
 \`\`\`
 
-- \`tell\` runs often: first with \`status: "loading"\`, again when the answer is in, again whenever it changes. Draw from it, don't add to what's there. Say what's loading in the shape of what's coming, say an error in words with a way to try again (\`q.retry\`), and say so when there's nothing.
+- \`tell\` runs often: first with \`status: "loading"\`, again when the answer is in, again whenever it changes. Draw from it, don't add to what's there. Say what's loading in the shape of what's coming, say an error in words with a way to try again (\`q.retry\`), and say so when there's nothing. An answer that isn't in yet is not an empty one: never write "none" or 0 from it. A new answer has new rows: remember a record by its key, not by its row.
 - Write into the page with \`opendash.html\`, so a name with a \`<\` in it stays a name. Keep an input outside anything you write again on a new answer, or the person loses what they were typing.
 - A record's own queries (\`"record"\` in the manifest) answer for the record you ask: \`const story = opendash.query("q_story", draw, { record: id }); story.ask({ record: next })\`.
 - Work is the team's: \`q.work.of(id)\` says who has it, \`q.work.set(id, { ownerId: q.work.me })\` from a press. Show the buttons when \`q.work.canWork\`.

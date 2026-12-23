@@ -91,8 +91,8 @@ export function story(el, c, events) {
   lanes.push(lane("Invoices"));
   for (const i of paid) {
     const wide = Math.max(3, x(i.until) - x(i.at) - 2);
-    const text = `${opendash.format(i.amount)} ${i.detail}`;
-    lanes.push(html`<g data-tip="${text} with tax, ${i.state === "paid" ? "paid" : "not paid"}: ${day(i.at)} to ${day(i.until)}"><rect x="${x(i.at)}" y="${y - 13}" width="${wide}" height="28" rx="7" fill="${i.state === "paid" ? "var(--ink)" : "var(--quiet)"}" stroke="var(--page)" stroke-width="1.5"/>${wide > text.length * 8 + 14 ? html`<text class="on" x="${x(i.at) + 11}" y="${y + 5}">${text}</text>` : ""}</g>`);
+    const text = `${opendash.format(i.amount)} ${i.detail} with tax`;
+    lanes.push(html`<g data-tip="${text}, ${i.state === "paid" ? "paid" : "not paid"}: ${day(i.at)} to ${day(i.until)}"><rect x="${x(i.at)}" y="${y - 13}" width="${wide}" height="28" rx="7" fill="${i.state === "paid" ? "var(--ink)" : "var(--quiet)"}" stroke="var(--page)" stroke-width="1.5"/>${wide > text.length * 8 + 14 ? html`<text class="on" x="${x(i.at) + 11}" y="${y + 5}">${text}</text>` : ""}</g>`);
   }
   y += 30;
   el.innerHTML = html`<svg width="${w}" height="${y + 10}" style="overflow:hidden" role="img" aria-label="${many(people.length, "person", "people")}, ${many(open.length + solved.length, "ticket")} and ${many(paid.length, "invoice")} since ${day(from)}">

@@ -5,7 +5,16 @@
  * opens the rows behind it, and the kit's pieces where it wants one. The queries, their checks, the drafts and the
  * versions are the same as any App's.
  */
-import { type ComponentType, createElement, type JSX, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import {
+  type ComponentType,
+  createElement,
+  type JSX,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   AppFilter,
@@ -192,6 +201,12 @@ function Watch({ w }: { w: Watching }): null {
   const { definition, report } = useStore();
   const opens = useOpenFigure(w.query);
   const declares = Boolean(definition.queries[w.query]?.work);
+  const own = definition.datasets?.[definition.queries[w.query]?.source.dataset ?? ""];
+  // The same rows for the same answer: a page told again because someone took one still finds its own.
+  const rows = useMemo(
+    () => rowsOf(result, own ? new Map(own.columns.map((c) => [c.name, c.type])) : null),
+    [result, own],
+  );
   const key = result.key;
   const atWork = declares
     ? JSON.stringify([
@@ -204,10 +219,9 @@ function Watch({ w }: { w: Watching }): null {
     : "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: told for a new answer or new work, never for a redraw
   useLayoutEffect(() => {
-    const own = definition.datasets?.[definition.queries[w.query]?.source.dataset ?? ""];
     const answer: Answer = {
       ...result,
-      rows: rowsOf(result, own ? new Map(own.columns.map((c) => [c.name, c.type])) : null),
+      rows,
       show: (row, column, as = "number") => {
         const cell = result.cell(row, column);
         const text = escaped(format(cell.value, as));

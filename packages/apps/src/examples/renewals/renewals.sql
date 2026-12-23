@@ -22,7 +22,7 @@ paid as (
   from billing.invoices i left join billing.payments p on p.invoice_id = i.id group by i.account_id
 )
 select a.id as account_id, a.name, a.industry, a.country, a.employee_band, a.created_at::date as customer_since,
-  sub.plan, sub.per_seat, sub.seats, round(sub.yearly, 0) as yearly, sub.discount_pct, sub.renews_on, sub.renews_on - day.today as days_left,
+  sub.plan, sub.per_seat, sub.seats, round(sub.yearly, 0) as yearly, sub.discount_pct, sub.currency, sub.renews_on, sub.renews_on - day.today as days_left,
   coalesce(people.people, 0) as people, coalesce(people.seen_30, 0) as seen_30, people.last_seen, day.today - people.last_seen as quiet_days,
   coalesce(asked.tickets, 0) as tickets, coalesce(asked.open_tickets, 0) as open_tickets, asked.oldest_open_days, asked.rating, coalesce(asked.ratings, 0) as ratings,
   coalesce(paid.failed_payments, 0) as failed_payments, coalesce(paid.unpaid_invoices, 0) as unpaid_invoices, day.today

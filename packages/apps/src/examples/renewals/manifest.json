@@ -53,6 +53,10 @@
           "type": "number"
         },
         {
+          "name": "currency",
+          "type": "string"
+        },
+        {
           "name": "renews_on",
           "type": "time"
         },
@@ -179,6 +183,7 @@
         "seats",
         "yearly",
         "discount_pct",
+        "currency",
         "renews_on",
         "days_left",
         "people",

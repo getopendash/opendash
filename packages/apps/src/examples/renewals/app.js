@@ -11,6 +11,10 @@ let events = null; // what happened with them
 let only = null; // one mood, when asked for
 
 const past = opendash.query("q_story", (q) => {
+  if (q.status === "error") {
+    $("story").innerHTML = html`Their history didn't load: ${q.error} <button type="button">Try again</button>`;
+    $("story").lastElementChild.onclick = q.retry;
+  }
   if (q.status !== "ok" || !c || String(q.record) !== String(c.account_id)) return;
   events = q.rows;
   drawCustomer();
@@ -30,14 +34,17 @@ opendash.query("q_renewals", (q) => {
   renewals = q;
   rows = q.rows;
   if (first) pick(rows.find((r) => String(r.account_id) === String(opendash.record)) ?? soonest());
-  else drawHold();
+  else {
+    c = rows.find((r) => r.account_id === c.account_id) ?? c; // a new answer has new rows
+    drawHold();
+  }
 });
 
 /** Where the page starts: the largest renewal of the next 90 days. */
 const soonest = () => rows.filter((r) => r.days_left <= 90).sort((a, b) => b.yearly - a.yearly)[0] ?? rows[0];
 
 function pick(customer) {
-  if (!customer || customer === c) return;
+  if (!customer || customer.account_id === c?.account_id) return;
   c = customer;
   events = null;
   opendash.record = c.account_id;
@@ -80,7 +87,7 @@ function drawCustomer() {
     <li><p class="worth">${worth}</p><p class="of">${of}</p><h4>${title}</h4><p>${why}</p></li>`)}`;
   const months = Math.round((new Date(c.today) - new Date(c.customer_since)) / 2629800000);
   $("facts").innerHTML = html`
-    <div><dt>Plan</dt><dd>${c.plan}</dd><p>${c.per_seat ? `${money(c.yearly / c.seats)} a seat each year` : "One price for the whole team"}${c.discount_pct ? `, after ${format(c.discount_pct)}% off` : ""}</p></div>
+    <div><dt>Plan</dt><dd>${c.plan}</dd><p>${c.per_seat ? `${money(c.yearly / c.seats)} a seat each year` : "One price for the whole team"}${c.discount_pct ? `, after ${format(c.discount_pct)}% off` : ""}${c.currency === "USD" ? "" : `. Billed in ${c.currency}, shown in dollars at the latest rate`}</p></div>
     <div><dt>Customer for</dt><dd>${months < 24 ? many(Math.max(1, months), "month") : many(Math.round(months / 6) / 2, "year")}</dd><p>Since ${day(c.customer_since)}</p></div>
     <div><dt>Support rating</dt><dd>${c.ratings ? `${format(c.rating)} of 5` : "None"}</dd><p>${c.ratings ? `From ${many(c.ratings, "rating")} on ${many(c.tickets, "ticket")}` : `${many(c.tickets, "ticket")}, none rated`}</p></div>
     <div><dt>Company</dt><dd>${c.industry}</dd><p>${c.employee_band ? `${c.employee_band} people, ` : ""}${new Intl.DisplayNames("en", { type: "region" }).of(c.country)}</p></div>`;

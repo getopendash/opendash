@@ -230,6 +230,24 @@ export default function App() { return <Search value="" onChange={() => {}} plac
     await expect(desk.frame.locator("#queue")).toHaveText('[[true,"high"],[false,"true"],[null,"low"]]');
   });
 
+  test("gives the same rows again when only the work changed", async ({ page }) => {
+    const desk = await openApp(page, {
+      ...PAGE,
+      "/app.js": `let kept = null;
+const queue = document.querySelector("#queue");
+queue.innerHTML = "<button>Take</button><p></p>";
+opendash.query("q_late", (q) => {
+  if (q.status !== "ok") return;
+  kept ??= q.rows[0];
+  queue.firstElementChild.onclick = () => q.work.set(1, { ownerId: q.work.me });
+  queue.lastElementChild.textContent = (q.work.of(1).owner ? "taken" : "free") + ", at " + q.rows.indexOf(kept);
+});`,
+    });
+    await expect(desk.frame.locator("#queue p")).toHaveText("free, at 0");
+    await desk.frame.getByRole("button", { name: "Take" }).click();
+    await expect(desk.frame.locator("#queue p")).toHaveText("taken, at 0");
+  });
+
   test("the page's object is what its reference says", async ({ page }) => {
     const desk = await openApp(page, PAGE);
     const has = await desk.frame.evaluate(() => Object.keys((window as never as { opendash: object }).opendash));
