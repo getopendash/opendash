@@ -325,6 +325,48 @@ $("high").addEventListener("click", () => priority.set(["high"]));`,
       expect(findings.filter((f) => /script|error/i.test(JSON.stringify(f)))).toEqual([]);
     });
 
+  test("another screen is measured by pressing its tab, once, and columns that run together are said", async ({
+    page,
+  }) => {
+    const row = (gap: string) =>
+      `<table style="border-collapse: collapse"><tr><td style="padding: 0; width: 200px; text-align: right">$1,000</td><td style="padding: 0 0 0 ${gap}">Nov 2, 2026</td></tr></table>`;
+    const desk = await openApp(page, {
+      ...PAGE,
+      "/index.html": PAGE["/index.html"].replace(
+        "<script",
+        `<div role="tablist"><button role="tab">Renewals <b>12</b></button><button role="tab">Apart</button></div><section id="screen"></section><script`,
+      ),
+      "/app.js": `${PAGE["/app.js"]}
+let pressed = 0;
+const screens = { Renewals: '${row("0")}', Apart: '${row("20px")}' };
+for (const tab of document.querySelectorAll("[role=tab]"))
+  tab.addEventListener("click", () => {
+    pressed += 1;
+    $("#screen").dataset.pressed = String(pressed);
+    $("#screen").innerHTML = screens[tab.firstChild.textContent.trim()];
+  });
+`,
+    });
+    const said = async (press?: string[]) => (await desk.probe(press)).findings.map((f) => f.message).join("\n");
+    expect(await said()).not.toContain("run together");
+    expect(await said(["renewals"])).toContain("run together at 1280px: “$1,000” and “Nov 2, 2026”");
+    // Measured again, it isn't pressed again.
+    expect(await said(["renewals"])).toContain("run together");
+    await expect(desk.frame.locator("#screen")).toHaveAttribute("data-pressed", "1");
+    expect(await said(["Apart"])).not.toContain("run together");
+    // A label in its bar is a drawing; two labels over each other can't be read.
+    const drawn = (x: number) =>
+      desk.frame.evaluate((x) => {
+        const line = document.querySelector("#line") as SVGElement;
+        line.innerHTML = `<rect width="90" height="20"/><text x="4" y="14">Paid</text><text x="${x}" y="14">Late</text>`;
+      }, x);
+    await drawn(60);
+    expect(await said()).not.toContain("overlap");
+    await drawn(10);
+    expect(await said()).toContain("“Paid” and <text> “Late” overlap");
+    expect(await said(["Nowhere"])).toContain('No button or tab on the page says "Nowhere"');
+  });
+
   test("the page's object is what its reference says", async ({ page }) => {
     const desk = await openApp(page, PAGE);
     const has = await desk.frame.evaluate(() => Object.keys((window as never as { opendash: object }).opendash));

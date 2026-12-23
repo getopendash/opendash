@@ -26,7 +26,7 @@ const shown = (which: (file: string) => boolean) =>
 export const pageCraft: BuiltinSkill = {
   name: "page-craft",
   title: "Page craft",
-  version: 1,
+  version: 2,
   description:
     "Writing or changing an App's page: HTML, CSS and JavaScript, the opendash object its data comes through, light and dark, small screens",
   body: `An App is a web page. Write it the way you'd write one by hand: any layout, any look, your own type sizes, colours, drawings and motion. Nothing of OpenDash's is on it unless you put it there.
@@ -66,6 +66,10 @@ ${PAGE_DTS.trim()}
 ## Numbers
 
 Every number on the page comes from an answer: a row's own value, or one worked out from its rows in the script. Never type one in, not in the markup and not as an example; the save refuses money, percentages, decimals and separated thousands written in text. A total over many rows is a query of measures: draw it with \`q.show(0, "worth", "money")\` and pressing it opens the rows behind it.
+
+## More than one page
+
+Each page gets the same care as the first: its own subject, its own sentence and its own drawing, in the App's one set of colours and type. A big headline over a row of equal tiles over a table, page after page, is a report, not a design. Twelve months are one drawing (a line of the year, tall where the money is), not twelve boxes; who has what is the people with their work beside them, not a box a status with $0 in most of them. A table is right for finding and comparing rows: give its columns room on both sides, and put words and numbers that belong together in one column. Fewer pages made well beat five that look the same.
 
 ## Small screens
 

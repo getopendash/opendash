@@ -19,7 +19,7 @@ lockdown();
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { createRoot, type Root } from "react-dom/client";
-import { type DrawDashboard, FRAME_METHODS, HOST_METHODS, PICTURE_WIDTHS } from "../protocol";
+import { type DrawDashboard, FRAME_METHODS, HOST_METHODS, MAX_PRESSES, PICTURE_WIDTHS } from "../protocol";
 import { mark, notify } from "./bridge";
 import {
   AppFilter,
@@ -48,7 +48,7 @@ import { Fragment as DevFragment, jsxDEV } from "./jsx-dev";
 import { registerPage } from "./page";
 import { BLOCKED_EVENTS, createPicker } from "./pick";
 import { picture } from "./picture";
-import { probe, speedFindings } from "./probe";
+import { buttonSaying, type ProbeFinding, probe, speedFindings } from "./probe";
 import { AssumptionProvider, derive, format, useAssumption } from "./values";
 
 mark("runtime");
@@ -78,30 +78,52 @@ const draw = (d: DrawDashboard) => {
 };
 /** An App with no query to wait for is measured as it is, once it has had this long to draw. */
 const NO_QUERIES_MS = 2_500;
-/**
- * The render check: once the drawn revision's answers have settled (none loading, for a moment) or twelve seconds
- * pass, what's wrong at this width goes to the page.
- */
-async function runProbe() {
+/** What the pieces of the App drawn here said; an earlier revision's say nothing of it. */
+const said = () => (currentStates().revision === drawn ? currentStates().states : {});
+/** Until the drawn revision's answers have settled (none loading, for a moment) or twelve seconds pass. */
+async function settled() {
   const started = Date.now();
   let quiet = 0;
-  // What the pieces of the App drawn here said; an earlier revision's say nothing of it.
-  const said = () => (currentStates().revision === drawn ? currentStates().states : {});
   for (;;) {
     const states = said();
     const loading = Object.values(states).some((s) => s.state === "loading");
     // One that has queries may ask them late (a loading screen first): it's waited for, up to the twelve seconds.
     const heard = Object.keys(states).length > 0 || (!drawnQueries && Date.now() - started > NO_QUERIES_MS);
     quiet = !loading && heard ? quiet + 1 : 0;
-    if (quiet >= 3 || Date.now() - started > 12_000) break;
+    if (quiet >= 3 || Date.now() - started > 12_000) return;
     await new Promise((r) => setTimeout(r, 300));
+  }
+}
+/** The presses already made in this frame: measured again (its answers were loading), it isn't pressed again. */
+let pressed: string | null = null;
+/**
+ * The render check: once its answers are in, what's wrong at this width goes to the page. With `press`, the screen those
+ * buttons open instead of the one the App opens on: only the page's hidden copy is asked to, and it can only read.
+ */
+async function runProbe(press: string[] = []) {
+  await settled();
+  const missing: ProbeFinding[] = [];
+  const presses = JSON.stringify([drawn, press]);
+  if (press.length && pressed !== presses) {
+    pressed = presses;
+    for (const words of press) {
+      const button = buttonSaying(document.getElementById("root") as HTMLElement, words);
+      if (!button) {
+        missing.push({ kind: "error", message: `No button or tab on the page says "${words}": nothing was opened.` });
+        break;
+      }
+      button.click();
+      await settled();
+    }
   }
   const states = said();
   // The one drawn here, whatever its pieces said: an App that reads nothing has said nothing.
   const revision = drawn ?? "";
   const root = document.getElementById("root");
   // What's wrong with how it looks at this width, then with how fast its numbers come (the same at every width).
-  const findings = root ? [...probe(root, states, window.innerWidth), ...speedFindings(currentSpeed())] : [];
+  const findings = root
+    ? [...missing, ...probe(root, states, window.innerWidth), ...speedFindings(currentSpeed())]
+    : [];
   const unsettled = Object.values(states).some((s) => s.state === "loading");
   const width = window.innerWidth;
   // Once its answers are in: a picture of loading states shows nothing of the design.
@@ -169,7 +191,10 @@ window.addEventListener("message", (e) => {
   if (m.method === HOST_METHODS.theme && (m.params?.mode === "light" || m.params?.mode === "dark")) {
     document.documentElement.dataset.theme = m.params.mode;
   }
-  if (m.method === HOST_METHODS.probe) void runProbe();
+  if (m.method === HOST_METHODS.probe) {
+    const press = (m.params as { press?: unknown } | undefined)?.press;
+    void runProbe(Array.isArray(press) ? press.map(String).slice(0, MAX_PRESSES) : []);
+  }
   if (m.method === HOST_METHODS.pick) picker.set((m.params as { on?: unknown } | undefined)?.on === true);
   if (m.method === HOST_METHODS.dashboard && typeof m.params?.revision === "string" && m.params.definition) {
     if (!loaded) waiting = m.params as DrawDashboard;

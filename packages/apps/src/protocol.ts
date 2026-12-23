@@ -389,6 +389,10 @@ export interface Probed {
   picture?: string;
 }
 
+/** The most buttons pressed, one after the other, to reach the screen that's measured; and the longest words on one. */
+export const MAX_PRESSES = 3;
+export const MAX_PRESS = 80;
+
 /** The widths whose picture the analyst is shown: the whole page, and a phone's. */
 export const PICTURE_WIDTHS: readonly number[] = [1280, 390];
 /** The longest picture kept, as base64: a page's worth of text at the size it's drawn is about half of it. */

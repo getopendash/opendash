@@ -16,6 +16,7 @@ import type { AnswerSegment, AnswerSegments, CheckedCrossCheck, ResolvedFigure }
 import { BUDGETS } from "../budgets";
 import { type Attachment, checkAttachments, skillCommand } from "../context/attachments";
 import type { ContextUse } from "../context/items";
+import { forgetPictures } from "../dashboards/pictures";
 import { enqueue, enqueueOnce } from "../jobs/boss";
 import { type AgentRunJob, agentInteractiveQueue, type SlackReplyJob, slackReplyQueue } from "../jobs/queues";
 import type { McpCardOutcome } from "../mcp/cards";
@@ -481,7 +482,7 @@ export async function claimRun(
         });
         // Drafters an earlier attempt started end with it: nothing would run them for an ended lead.
         await endChildren(tx, { orgId: job.orgId, id: job.runId });
-        await dropPictures(tx, { orgId: job.orgId, id: job.runId });
+        await forgetPictures(tx, job.orgId, job.runId);
         await passOnFollowUps(tx, deps.boss, { orgId: job.orgId, id: job.runId });
         return null;
       }
@@ -1363,18 +1364,6 @@ export async function childRun(
   return created ? { runId, created: true } : { runId: (await found()) as string, created: false };
 }
 
-/**
- * The pictures a run's browser sent of the draft it saved, or asked to see, gone when the run ends without having looked
- * (stopped, timed out, failed): they show the person's data, and nothing else reads them (dashboards/store.ts
- * saveRenderCheck). So is its asking, or the page would go on measuring for a run that's over.
- */
-async function dropPictures(tx: TenantTx, run: { orgId: string; id: string }) {
-  await tx.execute(sql`
-    update app.dashboard_draft set render_check = render_check - 'pictures' - 'look'
-    where org_id = ${run.orgId} and render_check ?| array['pictures', 'look']
-      and coalesce(render_check->'look'->>'run', undo->>'runId') = ${run.id}`);
-}
-
 /** A parent's children still under way when it ends, ended with it: none is left running with no one to run it. */
 async function endChildren(tx: TenantTx, parent: { orgId: string; id: string }) {
   const ended = await tx.execute<{ id: string; attempt: number }>(sql`
@@ -1531,7 +1520,7 @@ export async function finalizeRun(
       where org_id = ${run.orgId} and id = ${run.id}`);
     await appendEvent(tx, run, "run_end", { status, outcome: outcome.kind });
     await endChildren(tx, run);
-    await dropPictures(tx, run);
+    await forgetPictures(tx, run.orgId, run.id);
     await passOnFollowUps(tx, deps.boss, run);
     // The verified queries this answer followed guided one more answer: counted here, with the run's end, once.
     const followed =
@@ -1575,7 +1564,7 @@ export async function failRunFromQueue(
       outcome: "no_answer",
     });
     await endChildren(tx, { orgId: job.orgId, id: job.runId });
-    await dropPictures(tx, { orgId: job.orgId, id: job.runId });
+    await forgetPictures(tx, job.orgId, job.runId);
     await passOnFollowUps(tx, deps.boss, { orgId: job.orgId, id: job.runId });
     return true;
   });

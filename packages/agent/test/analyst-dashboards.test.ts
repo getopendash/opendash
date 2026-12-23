@@ -1082,12 +1082,14 @@ describe("the analyst builds dashboards", () => {
       for (let i = 0; i < 100; i++) {
         const check = await s.tenant((tx) => dashboards.renderCheckOf(tx, actor, made));
         if (check?.look && !check.look.widths.length) {
+          const { press } = check.look;
           for (const width of [390, 760, 1280])
             await s.tenant((tx) =>
               dashboards.saveRenderCheck(tx, actor, made, {
                 revision: check.revision,
                 width,
-                findings: [],
+                findings: press ? [{ kind: "overlap", message: "Its columns run together." }] : [],
+                ...(press ? { press } : {}),
                 ...(width === 760 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
               }),
             );
@@ -1106,10 +1108,15 @@ describe("the analyst builds dashboards", () => {
     };
     const wrong = await ask("this looks bad", { threadId: built.threadId });
     let looked: Promise<boolean> = Promise.resolve(false);
+    let lookedAtTab: Promise<boolean> = Promise.resolve(false);
     const { model, prompts } = scripted([
       () => {
         looked = browser();
         return step(call("app_check", { dashboard_id: made }));
+      },
+      () => {
+        lookedAtTab = browser();
+        return step(call("app_check", { dashboard_id: made, press: ["Customers"] }));
       },
       step(call("dashboard_open", { dashboard_id: made })),
       async (prompt) => step(call("dashboard_save", { dashboard_id: made, base: baseIn(prompt), files: page })),
@@ -1121,8 +1128,13 @@ describe("the analyst builds dashboards", () => {
     expect(((prompts[1]?.at(-1)?.content ?? []) as { type: string }[]).filter((c) => c.type === "file")).toHaveLength(
       2,
     );
+    // Another screen: its own findings and its own pictures.
+    expect(await lookedAtTab).toBe(true);
+    expect(lastResult(prompts[2])).toContain('"screen":"Customers"');
+    expect(lastResult(prompts[2])).toContain("Its columns run together.");
+    expect(JSON.stringify(prompts[2]?.at(-1)?.content)).toContain('the screen \\"Customers\\" opens');
     // Its React files and their styles are gone, and the page is what it wrote.
-    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    expect(lastResult(prompts[4])).toContain('"saved":"draft"');
     const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
     expect(Object.keys(after?.files ?? {}).sort()).toEqual(["/app.js", "/index.html", "/look.css"]);
   });

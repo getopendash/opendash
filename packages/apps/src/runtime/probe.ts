@@ -55,6 +55,57 @@ const positioned = (el: Element) => {
 };
 const visible = (r: DOMRect) => r.width > 1 && r.height > 1;
 
+const plain = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+/**
+ * The button or tab that says these words, as someone would find it: the whole of what it says (or its label), or else
+ * the first one that begins with them ("Needs attention 30").
+ */
+export function buttonSaying(root: Element, words: string): HTMLElement | null {
+  const wanted = plain(words);
+  if (!wanted) return null;
+  const all = [
+    ...root.querySelectorAll<HTMLElement>('button, summary, [role="tab"], [role="button"], [role="link"]'),
+  ].filter((el) => visible(el.getBoundingClientRect()) && !(el as HTMLButtonElement).disabled);
+  return (
+    all.find((el) => plain(el.textContent) === wanted || plain(el.getAttribute("aria-label")) === wanted) ??
+    all.find((el) => plain(el.textContent).startsWith(wanted)) ??
+    null
+  );
+}
+
+/** Less room than this between two columns' words and they read as one: "$18,890Oct 28, 2026". */
+const COLUMN_GAP = 6;
+/** Words of neighbouring columns with no room between them, once a table: a column to the right beside one to the left. */
+function runTogether(root: Element, at: string): ProbeFinding[] {
+  const words = (cell: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return range.getBoundingClientRect();
+  };
+  const said = (cell: Element) => (cell.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30);
+  const out: ProbeFinding[] = [];
+  for (const table of [...root.querySelectorAll('table, [role="table"], [role="grid"]')].slice(0, 12)) {
+    let found: [Element, Element] | null = null;
+    for (const row of [...table.querySelectorAll('tr, [role="row"]')].slice(0, 12)) {
+      const cells = [...row.children].filter((c) => said(c) && !positioned(c));
+      for (let i = 0; i + 1 < cells.length && !found; i += 1) {
+        const [a, b] = [cells[i] as Element, cells[i + 1] as Element];
+        const [l, r] = [words(a), words(b)];
+        if (!visible(l) || !visible(r) || Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top) < 4) continue;
+        if (r.left >= l.left && r.left - l.right < COLUMN_GAP) found = [a, b];
+      }
+      if (found) break;
+    }
+    if (found) {
+      out.push({
+        kind: "overlap",
+        message: `A table's columns run together ${at}: “${said(found[0])}” and “${said(found[1])}” have no room between them. Give every column space on both sides.`,
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * What's wrong on this page at its width. `states` is each query's last state (from the App's readiness), so an empty
  * or failed one is named too.
@@ -87,7 +138,9 @@ export function probe(
   // Overlaps: neighbours in the same parent whose boxes cross (laid out, not positioned on purpose).
   const seen = new Set<string>();
   for (const parent of [root, ...elements]) {
-    const kids = [...parent.children].filter((k) => !positioned(k));
+    // A drawing's shapes lie on each other on purpose (a label in its bar): only its words may not cross.
+    const drawing = parent instanceof SVGElement;
+    const kids = [...parent.children].filter((k) => !positioned(k) && (!drawing || k instanceof SVGTextElement));
     if (kids.length < 2 || kids.length > 60) continue;
     const boxes = kids.map((k) => ({ k, r: k.getBoundingClientRect() })).filter((b) => visible(b.r));
     for (let i = 0; i < boxes.length; i += 1) {
@@ -110,6 +163,8 @@ export function probe(
     }
     if (out.filter((f) => f.kind === "overlap").length >= 5) break;
   }
+
+  out.push(...runTogether(root, at));
 
   // A table's words cut short: "Export to CSV…" on most rows says nothing. By column, once each.
   const cut = new Map<string, { cut: number; rows: number }>();

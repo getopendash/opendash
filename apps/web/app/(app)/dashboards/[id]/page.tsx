@@ -179,11 +179,12 @@ export default async function DashboardPage({
       {/* Measured only by whoever saved the draft: it runs their code (core saveRenderCheck says why). */}
       {shown && link && appDraft && !otherSaver ? (
         <RenderCheck
-          key={`check:${shown.revision}:${check?.look?.run ?? ""}`}
+          key={`check:${shown.revision}:${check?.look ? JSON.stringify([check.look.run, check.look.press]) : ""}`}
           dashboard={page}
           draw={{ revision: shown.revision, definition: shown.definition, reads }}
           frameUrl={link}
           measured={measured}
+          {...(check?.look?.press ? { press: check.look.press } : {})}
         />
       ) : null}
     </>

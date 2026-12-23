@@ -348,8 +348,11 @@ export interface RenderCheck {
   revision: string;
   /** By width in pixels: what was found there, and whether its answers had settled. */
   widths: Record<string, { findings: RenderFinding[]; unsettled?: boolean; at: string }>;
-  /** A run that asked to see this revision as it is (askForLook), and the widths measured for it since. */
-  look?: { run: string; widths: number[] };
+  /**
+   * A run that asked to see this revision as it is (askForLook), and the widths measured for it since. With `press`, the
+   * screen those buttons open, and what was found there, apart from the screen the App opens on.
+   */
+  look?: { run: string; widths: number[]; press?: string[]; checks?: RenderCheck["widths"] };
 }
 /** A page as it looks at one width: a JPEG, in base64. */
 export interface RenderPicture {
@@ -360,6 +363,8 @@ type StoredCheck = RenderCheck & { pictures?: Record<string, string> };
 /** A JPEG in base64, as the frame sends it: its first bytes say so, and it's never read here as anything else. */
 const isJpeg = (data: string) =>
   data.length <= MAX_PICTURE && data.startsWith("/9j/") && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
+/** Whether two asks are for the same screen: the same buttons, or none (the one the App opens on). */
+const samePress = (a: string[] = [], b: string[] = []) => a.length === b.length && a.every((x, i) => x === b[i]);
 const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed", "error", "speed"]);
 
 /**
@@ -369,13 +374,20 @@ const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed
  *
  * A picture of the page shows the person's data, so it's kept only for the analyst's run that saved this revision, or
  * that asked to see it as it is (askForLook), while that run is working: it's gone once the run has looked
- * (takeRenderPictures), once it ends (runs/ledger.ts dropPictures) or once the draft is saved again.
+ * (takeRenderPictures), once it ends (forgetPictures) or once the draft is saved again.
  */
 export async function saveRenderCheck(
   tx: TenantTx,
   actor: Actor,
   dashboardId: string,
-  input: { revision: string; width: number; findings: unknown[]; unsettled?: boolean; picture?: string },
+  input: {
+    revision: string;
+    width: number;
+    findings: unknown[];
+    unsettled?: boolean;
+    picture?: string;
+    press?: string[];
+  },
 ): Promise<boolean> {
   // The run's row before the dashboard's, as a run's own save takes them: the other way round, the two can deadlock.
   const [by] = await tx.execute<{ run: string | null }>(sql`
@@ -405,21 +417,32 @@ export async function saveRenderCheck(
       and ${SAVED_BY} = ${actor.userId}::uuid
     for update of r`);
   if (!draft) return false;
+  const look = draft.check?.revision === input.revision ? draft.check.look : undefined;
+  // What was measured is the screen asked for, or the one the App opens on; one nobody asks for any more is dropped.
+  const askedFor = samePress(look?.press, input.press);
+  if (input.press?.length && !(look && askedFor)) return false;
   const widths = draft.check?.revision === input.revision ? { ...draft.check.widths } : {};
-  if (!(String(width) in widths) && Object.keys(widths).length >= 3) return false;
-  widths[String(width)] = entry;
-  const wanted = building && draft.run === by?.run;
+  const checks = { ...look?.checks };
+  const into = input.press?.length ? checks : widths;
+  if (!(String(width) in into) && Object.keys(into).length >= 3) return false;
+  into[String(width)] = entry;
+  const wanted = building && draft.run === by?.run && (!look || askedFor);
   const pictures = {
     ...(wanted && draft.check?.revision === input.revision ? draft.check.pictures : {}),
     ...(wanted && input.picture && isJpeg(input.picture) ? { [width]: input.picture } : {}),
   };
-  const look = draft.check?.revision === input.revision ? draft.check.look : undefined;
   const check: StoredCheck = {
     revision: input.revision,
     widths,
     // Still loading, it's measured again: that width hasn't been looked at yet.
     ...(look
-      ? { look: { run: look.run, widths: input.unsettled ? look.widths : [...new Set([...look.widths, width])] } }
+      ? {
+          look: {
+            ...look,
+            widths: input.unsettled || !askedFor ? look.widths : [...new Set([...look.widths, width])],
+            ...(look.press ? { checks } : {}),
+          },
+        }
       : {}),
     ...(Object.keys(pictures).length ? { pictures } : {}),
   };
@@ -454,15 +477,17 @@ async function holdWorking(tx: TenantTx, orgId: string, runId: string, attempt?:
 
 /**
  * Asks the browser of whoever saved the draft to measure and picture it again as it is, for a run that didn't save it:
- * someone says of a page they have open that it looks wrong, and the analyst sees what they see. Once a run for a
- * revision, and never while the run that saved it is still working (its pictures are its own). Whether it's asked for
- * now, by this call or an earlier one of this run.
+ * someone says of a page they have open that it looks wrong, and the analyst sees what they see. Or, with `press`, for
+ * the screen those buttons open, of a draft it saved too: the App opens on one screen, and the others are looked at one
+ * by one. Never while another run that saved it is still working (its pictures are its own). Whether it's asked for now,
+ * by this call or by the one before it.
  */
 export async function askForLook(
   tx: TenantTx,
   actor: Actor,
   dashboardId: string,
   run: { id: string; attempt: number },
+  press: string[] = [],
 ): Promise<boolean> {
   const [by] = await tx.execute<{ run: string | null }>(sql`
     select ${PICTURED_FOR} as run from app.dashboard_draft r
@@ -479,11 +504,14 @@ export async function askForLook(
     for update of r`);
   if (!draft || draft.run !== by.run) return false;
   const now = draft.check?.revision === draft.revision ? draft.check : null;
-  if (draft.run === run.id) return Boolean(now?.look);
+  if (draft.run === run.id) {
+    // Asked already; or the draft it just saved, measured and pictured without asking.
+    if (now?.look ? samePress(now.look.press, press) : !press.length) return Boolean(now?.look);
+  }
   const check: StoredCheck = {
     revision: draft.revision,
     widths: now?.widths ?? {},
-    look: { run: run.id, widths: [] },
+    look: { run: run.id, widths: [], ...(press.length ? { press } : {}) },
   };
   await tx.execute(sql`
     update app.dashboard_draft set render_check = ${JSON.stringify(check)}::jsonb

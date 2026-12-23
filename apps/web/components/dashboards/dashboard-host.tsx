@@ -132,10 +132,10 @@ export function DashboardHost({
   /**
    * The render check (apps as code): this frame is a hidden copy at a fixed width that only answers its frame's data
    * and, once it's loaded, asks it to measure itself; what it found goes to `onProbed`, which says (true) when to
-   * measure again (its answers were still loading). Nothing else it says is acted on (no address, no panels, no
-   * actions).
+   * measure again (its answers were still loading). With `press`, it opens the screen those buttons lead to first.
+   * Nothing else it says is acted on (no address, no panels, no actions).
    */
-  probe?: { onProbed(probed: Probed): boolean };
+  probe?: { onProbed(probed: Probed): boolean; press?: string[] };
 }) {
   const panel = usePanelIfAny();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -395,14 +395,16 @@ export function DashboardHost({
       }
       if (m.method === FRAME_METHODS.mark && (m.params as { name?: string })?.name === "loaded") {
         send();
-        if (probeRef.current) post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: {} });
+        if (probeRef.current) {
+          post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: { press: probeRef.current.press ?? [] } });
+        }
         // A frame that loaded again while picking is told again.
         if (pickingRef.current) post({ jsonrpc: "2.0", method: HOST_METHODS.pick, params: { on: true } });
       }
       if (probeRef.current) {
         // Measured before its answers came in: measured again (the frame waits for them once more).
         if (m.method === FRAME_METHODS.probed && probeRef.current.onProbed(m.params as Probed)) {
-          post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: {} });
+          post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: { press: probeRef.current.press ?? [] } });
         }
         return;
       }

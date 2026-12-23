@@ -8,6 +8,7 @@
  * feedback) is the workspace's, and stays: it carries their id, which names nobody once the account is gone.
  */
 import { sql, type TenantTx } from "@opendash/db";
+import { forgetPictures } from "../dashboards/pictures";
 
 export interface PersonErased {
   threads: number;
@@ -35,10 +36,7 @@ export async function personErased(tx: TenantTx, orgId: string, userId: string):
     delete from app.thread
     where org_id = ${orgId} and created_by = ${userId}::uuid and visibility = 'private' returning id`);
   // A page of theirs a run was to look at, on a dashboard that stays: the pictures go with the run they were for.
-  await tx.execute(sql`
-    update app.dashboard_draft f set render_check = render_check - 'pictures'
-    where org_id = ${orgId} and render_check ? 'pictures'
-      and not exists (select 1 from app.run r where r.org_id = f.org_id and r.id = (f.undo->>'runId')::uuid)`);
+  await forgetPictures(tx, orgId);
   await tx.execute(sql`delete from app.member_pref where org_id = ${orgId} and user_id = ${userId}::uuid`);
   await tx.execute(sql`delete from app.user_mark where org_id = ${orgId} and user_id = ${userId}::uuid`);
   await tx.execute(sql`

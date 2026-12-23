@@ -1175,6 +1175,38 @@ describe("the render check's pictures", () => {
     await setOther("running");
     expect(await look(other)).toBe(false);
     expect(await look(run)).toBe(false);
+
+    // Another screen of it, for the run that saved it: measured apart from the one it opens on, whose own late
+    // measurement is kept and its picture isn't.
+    const [last] = await s.t.owner`select revision from app.dashboard_draft where dashboard_id = ${id}`;
+    const five = last?.revision as string;
+    await keep(five, 390);
+    const screen = (...press: string[]) => s.tenant((tx) => askForLook(tx, maya(), id, { id: run, attempt: 1 }, press));
+    const keepScreen = (press: string[], width = 1280) =>
+      s.tenant((tx) =>
+        saveRenderCheck(tx, maya(), id, {
+          revision: five,
+          width,
+          findings: [{ kind: "overlap", message: "Crowded." }],
+          picture: jpeg,
+          press,
+        }),
+      );
+    expect(await keepScreen(["Customers"])).toBe(false);
+    expect(await screen("Customers")).toBe(true);
+    expect(await kept()).toBe(false);
+    await keep(five, 1280);
+    expect(await kept()).toBe(false);
+    expect(await keepScreen(["Team"])).toBe(false);
+    expect(await keepScreen(["Customers"])).toBe(true);
+    const seen = await check();
+    expect(seen?.look).toMatchObject({ run, widths: [1280], press: ["Customers"] });
+    expect(seen?.look?.checks?.["1280"]?.findings).toEqual([{ kind: "overlap", message: "Crowded." }]);
+    expect(seen?.widths["1280"]?.findings).toEqual([]);
+    expect((await take()).map((p) => p.width)).toEqual([1280]);
+    // The next screen starts afresh.
+    expect(await screen("Team")).toBe(true);
+    expect((await check())?.look).toEqual({ run, widths: [], press: ["Team"] });
   });
 });
 

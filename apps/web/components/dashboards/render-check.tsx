@@ -34,7 +34,12 @@ export function RenderCheck({
   draw,
   frameUrl,
   measured,
-}: Omit<HostProps, "probe"> & { measured: number[] }) {
+  press,
+}: Omit<HostProps, "probe"> & {
+  measured: number[];
+  /** The buttons that open the screen the analyst asked to see, when it isn't the one the App opens on. */
+  press?: string[];
+}) {
   const [done, setDone] = useState<number[]>(measured);
   const tries = useRef<Record<number, number>>({});
   const settled = useSettled(draw.revision);
@@ -50,6 +55,7 @@ export function RenderCheck({
         revision: p.revision,
         width,
         findings: p.findings.slice(0, 40),
+        ...(press?.length ? { press } : {}),
         ...(p.unsettled ? { unsettled: true } : {}),
         // One too large to keep is left out, never the findings with it.
         ...(typeof p.picture === "string" &&
@@ -65,7 +71,12 @@ export function RenderCheck({
     <div aria-hidden className="pointer-events-none fixed top-0 -left-2500 opacity-0">
       {left.map((width) => (
         <div key={width} className={`flex h-225 ${WIDTH_CLASS[width]}`}>
-          <DashboardHost dashboard={dashboard} draw={draw} frameUrl={frameUrl} probe={{ onProbed: onProbed(width) }} />
+          <DashboardHost
+            dashboard={dashboard}
+            draw={draw}
+            frameUrl={frameUrl}
+            probe={{ onProbed: onProbed(width), ...(press ? { press } : {}) }}
+          />
         </div>
       ))}
     </div>

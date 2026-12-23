@@ -151,6 +151,11 @@ describe("someone who deleted their account", () => {
         insert into app.dashboard_draft (org_id, dashboard_id, definition, base_version, revision, undo, render_check)
         values (${acme}, ${madeInHers}, '{}'::jsonb, 0, 'r1', ${JSON.stringify({ runId: hers.runId, after: "r1" })}::jsonb,
           ${JSON.stringify({ revision: "r1", widths: {}, pictures: { "390": "/9j/4AAQ" } })}::jsonb)`);
+      // One a run in a shared conversation saved, that a run of hers asked to see: the pictures are for hers.
+      await tx.execute(sql`
+        insert into app.dashboard_draft (org_id, dashboard_id, definition, base_version, revision, undo, render_check)
+        values (${acme}, ${sharedDash}, '{}'::jsonb, 0, 'r2', ${JSON.stringify({ runId: shared.runId, after: "r2" })}::jsonb,
+          ${JSON.stringify({ revision: "r2", widths: {}, look: { run: hers.runId, widths: [390] }, pictures: { "390": "/9j/4AAQ" } })}::jsonb)`);
       await tx.execute(
         sql`insert into app.member_pref (org_id, user_id) values (${acme}, ${maya}), (${acme}, ${dave})`,
       );
@@ -177,6 +182,9 @@ describe("someone who deleted their account", () => {
     const [draft] = await t.owner<{ check: Record<string, unknown> }[]>`
       select render_check as check from app.dashboard_draft where dashboard_id = ${madeInHers}`;
     expect(draft?.check).toEqual({ revision: "r1", widths: {} });
+    const [lookedAt] = await t.owner<{ check: Record<string, unknown> }[]>`
+      select render_check as check from app.dashboard_draft where dashboard_id = ${sharedDash}`;
+    expect(lookedAt?.check).toEqual({ revision: "r2", widths: {} });
     // Someone else's private work is untouched.
     expect(await count("app.thread", "id", his.threadId)).toBe(1);
     expect(await count("app.run_event", "run_id", his.runId)).toBe(3);

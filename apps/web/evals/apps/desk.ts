@@ -21,8 +21,8 @@ export interface Desk {
   saved: { section: string; set: Record<string, unknown> }[];
   /** Everything else the frame said, by method. */
   said(method: string): Promise<unknown[]>;
-  /** What the render check finds at this width, with its picture. */
-  probe(): Promise<Probed>;
+  /** What the render check finds at this width, with its picture; of the screen those buttons open, given `press`. */
+  probe(press?: string[]): Promise<Probed>;
 }
 
 /** An App open in its real frame, on a page that answers its queries from fixed rows and keeps its work in memory. */
@@ -164,12 +164,14 @@ addEventListener("message", async (e) => {
     frame,
     saved,
     said,
-    async probe() {
+    async probe(press = []) {
       const before = (await said(FRAME_METHODS.probed)).length;
       await page.evaluate(
-        (method) =>
-          document.querySelector("iframe")?.contentWindow?.postMessage({ jsonrpc: "2.0", method, params: {} }, "*"),
-        HOST_METHODS.probe,
+        ([method, press]) =>
+          document
+            .querySelector("iframe")
+            ?.contentWindow?.postMessage({ jsonrpc: "2.0", method, params: { press } }, "*"),
+        [HOST_METHODS.probe, press] as const,
       );
       await page.waitForFunction(
         ([method, n]) =>

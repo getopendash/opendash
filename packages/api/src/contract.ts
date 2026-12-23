@@ -797,6 +797,8 @@ const dashboardsRenderCheck = authed
       width: z.number().int().min(200).max(4000),
       findings: z.array(z.unknown()).max(40),
       unsettled: z.boolean().optional(),
+      /** The buttons pressed to reach the screen measured, when the analyst asked for one the App doesn't open on. */
+      press: z.array(z.string().max(80)).max(3).optional(),
       /** The page as it looks there (a JPEG, in base64; MAX_PICTURE): shown to the analyst building it, then gone. */
       picture: z.string().max(600_000).optional(),
     }),
