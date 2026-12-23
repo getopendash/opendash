@@ -1364,13 +1364,15 @@ export async function childRun(
 }
 
 /**
- * The pictures a run's browser sent of the draft it saved, gone when the run ends without having looked (stopped, timed
- * out, failed): they show the person's data, and nothing else reads them (dashboards/store.ts saveRenderCheck).
+ * The pictures a run's browser sent of the draft it saved, or asked to see, gone when the run ends without having looked
+ * (stopped, timed out, failed): they show the person's data, and nothing else reads them (dashboards/store.ts
+ * saveRenderCheck). So is its asking, or the page would go on measuring for a run that's over.
  */
 async function dropPictures(tx: TenantTx, run: { orgId: string; id: string }) {
   await tx.execute(sql`
-    update app.dashboard_draft set render_check = render_check - 'pictures'
-    where org_id = ${run.orgId} and undo->>'runId' = ${run.id} and render_check ? 'pictures'`);
+    update app.dashboard_draft set render_check = render_check - 'pictures' - 'look'
+    where org_id = ${run.orgId} and render_check ?| array['pictures', 'look']
+      and coalesce(render_check->'look'->>'run', undo->>'runId') = ${run.id}`);
 }
 
 /** A parent's children still under way when it ends, ended with it: none is left running with no one to run it. */

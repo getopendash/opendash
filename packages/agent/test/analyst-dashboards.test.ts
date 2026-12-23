@@ -1058,6 +1058,75 @@ describe("the analyst builds dashboards", () => {
     expect(published.version).toBe(1);
   });
 
+  it("told a page looks wrong, sees it as it is now, and writes an App in React again as a web page", async () => {
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const built = await ask("Build me an App for our accounts");
+    let made = "";
+    const { model: builder, prompts: first } = scripted([
+      step(
+        call("dashboard_save", {
+          definition: { ...definition(), title: "Older" },
+          files: { "/App.tsx": APP, "/styles.css": ".old { color: red }", "/lib/old.ts": "export const old = 1;\n" },
+        }),
+      ),
+      async (prompt) => {
+        made = /"dashboard_id":"([^"]+)"/.exec(lastResult(prompt))?.[1] ?? "";
+        return answered("It's a draft.");
+      },
+    ]);
+    expect((await run(builder, built.runId))?.status).toBe("succeeded");
+    expect(lastResult(first[1])).toContain('"saved":"draft"');
+
+    // Their browser, with the page open: it measures and pictures it again once the analyst has asked to see it.
+    const browser = async () => {
+      for (let i = 0; i < 100; i++) {
+        const check = await s.tenant((tx) => dashboards.renderCheckOf(tx, actor, made));
+        if (check?.look && !check.look.widths.length) {
+          for (const width of [390, 760, 1280])
+            await s.tenant((tx) =>
+              dashboards.saveRenderCheck(tx, actor, made, {
+                revision: check.revision,
+                width,
+                findings: [],
+                ...(width === 760 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
+              }),
+            );
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return false;
+    };
+    const page = {
+      "/index.html":
+        '<!doctype html>\n<link rel="stylesheet" href="look.css">\n<p id="count"></p>\n<script src="app.js"></script>\n',
+      "/look.css": "body { margin: 0; }",
+      "/app.js":
+        'opendash.query("q_count", (q) => {\n  if (q.status === "ok") document.querySelector("#count").innerHTML = q.show(0, "accounts");\n});\n',
+    };
+    const wrong = await ask("this looks bad", { threadId: built.threadId });
+    let looked: Promise<boolean> = Promise.resolve(false);
+    const { model, prompts } = scripted([
+      () => {
+        looked = browser();
+        return step(call("app_check", { dashboard_id: made }));
+      },
+      step(call("dashboard_open", { dashboard_id: made })),
+      async (prompt) => step(call("dashboard_save", { dashboard_id: made, base: baseIn(prompt), files: page })),
+      answered("It's a new page now, as a draft."),
+    ]);
+    expect((await run(model, wrong.runId))?.status).toBe("succeeded");
+    expect(await looked).toBe(true);
+    expect(lastResult(prompts[1])).toContain('"look"');
+    expect(((prompts[1]?.at(-1)?.content ?? []) as { type: string }[]).filter((c) => c.type === "file")).toHaveLength(
+      2,
+    );
+    // Its React files and their styles are gone, and the page is what it wrote.
+    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
+    expect(Object.keys(after?.files ?? {}).sort()).toEqual(["/app.js", "/index.html", "/look.css"]);
+  });
+
   it("isn't given the tools or the skill in a conversation about anything else", async () => {
     const q = await ask("Which countries do we sell in?");
     const { model, prompts, tools } = scripted([

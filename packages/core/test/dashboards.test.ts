@@ -1125,6 +1125,56 @@ describe("the render check's pictures", () => {
       reason: "Stopped.",
     });
     expect(await kept()).toBe(false);
+
+    // A later run asks to see the draft as it is, which an earlier one saved: measured before, it's looked at again.
+    const { askForLook, renderCheckOf } = dashboards;
+    const look = (runId: string, attempt = 1) => s.tenant((tx) => askForLook(tx, maya(), id, { id: runId, attempt }));
+    const check = () => s.tenant((tx) => renderCheckOf(tx, maya(), id));
+    const [now] = await s.t.owner`select revision from app.dashboard_draft where dashboard_id = ${id}`;
+    const four = now?.revision as string;
+    const elsewhere = uuidv7();
+    await s.t.owner`insert into app.thread (org_id, id, connection_id, created_by, title, channel, visibility)
+      values (${s.orgId}, ${elsewhere}, ${s.connectionId}, ${s.userId}, 'Looks', 'web', 'private')`;
+    await s.t
+      .owner`insert into app.run (org_id, id, thread_id, connection_id, trigger, input_message_id, model, status, attempt)
+      values (${s.orgId}, ${other}, ${elsewhere}, ${s.connectionId}, 'user', ${message}, 'claude-haiku-5-5', 'queued', 1)`;
+    const setOther = (to: string) => s.t.owner`update app.run set status = ${to} where id = ${other}`;
+    // Not working yet: nothing is asked for, and nothing would be kept.
+    expect(await look(other)).toBe(false);
+    await setOther("running");
+    expect(await look(other, 0)).toBe(false);
+    await expect(s.tenant((tx) => askForLook(tx, asBob(), id, { id: other, attempt: 1 }))).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(await look(other)).toBe(true);
+    expect((await check())?.look).toEqual({ run: other, widths: [] });
+    await s.tenant((tx) =>
+      saveRenderCheck(tx, maya(), id, { revision: four, width: 390, findings: [], unsettled: true }),
+    );
+    expect((await check())?.look?.widths).toEqual([]);
+    await keep(four, 390);
+    await keep(four, 1280);
+    expect((await check())?.look?.widths).toEqual([390, 1280]);
+    // Asked again, it's the same look; the run that saved it has no claim on what it shows.
+    expect(await look(other)).toBe(true);
+    expect(await take()).toEqual([]);
+    expect((await take(other)).map((x) => x.width)).toEqual([1280, 390]);
+    expect(await take(other)).toEqual([]);
+    // Over without having looked: its pictures and its asking go with it.
+    await keep(four, 390);
+    expect(await kept()).toBe(true);
+    await finalizeRun(s.deps, { orgId: s.orgId, id: other, attempt: 1 } as never, "cancelled", {
+      kind: "no_answer",
+      reason: "Stopped.",
+    });
+    expect(await kept()).toBe(false);
+    expect((await check())?.look).toBeUndefined();
+    // While the run that saved it works, its pictures are its own.
+    await status("running");
+    await saved("Five", run);
+    await setOther("running");
+    expect(await look(other)).toBe(false);
+    expect(await look(run)).toBe(false);
   });
 });
 

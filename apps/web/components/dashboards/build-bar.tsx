@@ -89,6 +89,19 @@ export function BuildBar({
     router.refresh();
   }, [landed.length, loaded]);
 
+  // The analyst looks at this App (app_check): the page is read again a moment later, when what it asked to see is there
+  // to read, and this browser measures and pictures the App as it is (RenderCheck).
+  const looks = events.filter((e) => {
+    const d = e.data as { tool?: string; input?: { dashboard_id?: unknown } };
+    return e.type === "tool_started" && d.tool === "app_check" && d.input?.dashboard_id === dashboardId;
+  }).length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once a look
+  useEffect(() => {
+    if (!looks) return;
+    const soon = setTimeout(() => router.refresh(), 500);
+    return () => clearTimeout(soon);
+  }, [looks]);
+
   // Done: the page as it ends.
   const active = ACTIVE.has(status);
   const wasActive = useRef(true);

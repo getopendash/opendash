@@ -304,7 +304,7 @@ export function setPaths(
 export const dashboardSave = defineTool({
   name: "dashboard_save",
   description:
-    "Saves the draft of a dashboard: makes it on the first call (leave out dashboard_id; its title from the definition), then changes this conversation's dashboard (its dashboard_id, and the base your last dashboard_open or dashboard_save of it gave). Pass the whole definition when it changes (or leave it out to keep the draft's), and the App's files to write or remove (null): /index.html, /styles.css, /app.js and what it imports (an App already in React keeps its /App.tsx and components). The definition and the code are checked together; nothing is saved until both pass, and what failed comes back by path, or file and line, to fix in the next call. The person watches the draft beside the conversation; only they see it, until they publish it from its page.",
+    "Saves the draft of a dashboard: makes it on the first call (leave out dashboard_id; its title from the definition), then changes this conversation's dashboard (its dashboard_id, and the base your last dashboard_open or dashboard_save of it gave). Pass the whole definition when it changes (or leave it out to keep the draft's), and the App's files to write or remove (null): /index.html, /styles.css, /app.js and what it imports. An App in React has an /App.tsx and components instead: writing /index.html replaces them. The definition and the code are checked together; nothing is saved until both pass, and what failed comes back by path, or file and line, to fix in the next call. The person watches the draft beside the conversation; only they see it, until they publish it from its page.",
   effect: "internal",
   time: "slow",
   schema: z.object({
@@ -392,6 +392,11 @@ export const dashboardSave = defineTool({
     for (const [path, source] of writes) {
       if (source === null) delete files[path];
       else files[path] = source;
+    }
+    // Written anew as a web page: an App has one page, so what it was in React goes, its styles too, and only what this
+    // call writes is there.
+    if (input.files?.["/index.html"] && !input.files["/App.tsx"] && files["/App.tsx"] !== undefined) {
+      for (const path of Object.keys(files)) if (typeof input.files[path] !== "string") delete files[path];
     }
     const edited = applyEdits(files, input.edits ?? []);
     files = edited.files;
@@ -787,12 +792,16 @@ const CHECK_EVERY_MS = 2_500;
 
 /** Said with the pictures: what looking at one's own page is for. */
 const LOOK =
-  "The pictures of your App come next. Look at them as the person who opens it to do their job: what do they see first, is it what they came for, is anything cut short, repeated, crowded, empty or there without a reason? Change what's wrong, save, and look once more. A clean measurement isn't a good page. Owners and notes are left out of the pictures.";
+  "The pictures of your App come next. Look at them as the person who opens it to do their job: what do they see first, is it what they came for, is anything cut short, repeated, crowded, empty or there without a reason? Then as the designer who planned it: does one subject fill the page, or do boxes of the same weight share it? Is what matters said in words, and drawn in its own shape, or labelled? Does colour mean one thing? Would someone remember this page tomorrow? Change what's wrong, the whole layout when that's what is wrong, save, and look once more. A clean measurement isn't a good page. Owners and notes are left out of the pictures.";
+
+/** Said when it asked to see the page as it is and no browser had it open. */
+const NOT_SEEN =
+  "No picture came: no one has the App open right now, so you haven't seen it. Don't say how it looks or that you saw it.";
 
 export const appCheck = defineTool({
   name: "app_check",
   description:
-    "The render check of an App's draft as it stands: what the person's browser measured at a phone's width (390px), beside the analyst (760px) and full width (1280px): the page scrolling sideways, pieces overlapping, text cut off, queries that came back empty or failed, errors; and under `speed`, advice on what makes it slow to show its numbers (queries asked in rounds that wait for each other, a query that takes seconds in the warehouse). Call it after your last save and fix what it finds before you answer. It waits a little for the newest save to be measured; when no one has the App open, it says so.",
+    "The render check of an App's draft as it stands: what the person's browser measured at a phone's width (390px), beside the analyst (760px) and full width (1280px): the page scrolling sideways, pieces overlapping, text cut off, queries that came back empty or failed, errors; and under `speed`, advice on what makes it slow to show its numbers (queries asked in rounds that wait for each other, a query that takes seconds in the warehouse). Call it after your last save and fix what it finds before you answer. With the App open in their browser it also shows you the page as it looks: call it before anything else when they say of an App that it looks wrong, to see what they see. It waits a little for the newest save to be measured; when no one has the App open, it says so.",
   effect: "read",
   time: "slow",
   schema: z.object({ dashboard_id: z.uuid() }),
@@ -802,16 +811,19 @@ export const appCheck = defineTool({
     const copy = await conversationCopy(ctx, actor, input.dashboard_id);
     if ("error" in copy) return failed(copy.error);
     const started = Date.now();
+    // A draft this run didn't save: the person's browser is asked to show it as it is now.
+    const asked = await ctx.deps.withTenant(ctx.run.orgId, (tx) => dashboards.askForLook(tx, actor, copy.id, ctx.run));
     let check: dashboards.RenderCheck | null = null;
     for (;;) {
       check = await ctx.deps.withTenant(ctx.run.orgId, (tx) => dashboards.renderCheckOf(tx, actor, copy.id));
       // Every width measured with its answers in: a width measured while they loaded is measured again by the browser.
       const widths = Object.values(check?.widths ?? {});
-      if (widths.length >= 3 && widths.every((w) => !w.unsettled)) break;
+      const seen = !asked || (check?.look?.widths.length ?? 0) >= 3;
+      if (seen && widths.length >= 3 && widths.every((w) => !w.unsettled)) break;
       if (Date.now() - started > CHECK_WAIT_MS) break;
       await new Promise((r) => setTimeout(r, CHECK_EVERY_MS));
     }
-    if (!check) {
+    if (!check || !Object.keys(check.widths).length) {
       return {
         value: {
           measured: false,
@@ -825,7 +837,11 @@ export const appCheck = defineTool({
       dashboards.takeRenderPictures(tx, actor, copy.id, ctx.run),
     );
     return {
-      value: pictures.length ? { ...verdict, look: LOOK } : verdict,
+      value: pictures.length
+        ? { ...verdict, look: LOOK }
+        : asked && !check.look?.widths.length
+          ? { ...verdict, look: NOT_SEEN }
+          : verdict,
       summary: {
         dashboardId: copy.id,
         measured: verdict.widths.length,

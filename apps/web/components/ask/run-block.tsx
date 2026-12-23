@@ -244,6 +244,24 @@ export function RunBlock({
     refreshedFor.current = touchedHere;
     router.refresh();
   }, [touchedHere, active]);
+  // The analyst looks at the page beside the panel (app_check): the page is read again a moment later, when what it
+  // asked for is there to read, so this browser measures and pictures it as it is.
+  const looks = useMemo(
+    () =>
+      (polled.data?.events ?? []).filter((e) => {
+        const d = e.data as { tool?: string; input?: { dashboard_id?: unknown } };
+        return (
+          e.type === "tool_started" && d.tool === "app_check" && pathname === `/dashboards/${d.input?.dashboard_id}`
+        );
+      }).length,
+    [polled.data?.events, pathname],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once a look
+  useEffect(() => {
+    if (!looks || !active || !seenWorking.current) return;
+    const soon = setTimeout(() => router.refresh(), 600);
+    return () => clearTimeout(soon);
+  }, [looks]);
   const opened = useRef(false);
   // The saves already there when this run's events first load are history (a conversation opened again, a cached
   // view): only a save that lands after that moves the page.

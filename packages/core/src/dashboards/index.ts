@@ -24,6 +24,7 @@ export {
   type Actor,
   type AppWork,
   actionsOff,
+  askForLook,
   baseOf,
   canEditDashboard,
   catalogsFor,

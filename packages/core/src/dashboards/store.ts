@@ -348,6 +348,8 @@ export interface RenderCheck {
   revision: string;
   /** By width in pixels: what was found there, and whether its answers had settled. */
   widths: Record<string, { findings: RenderFinding[]; unsettled?: boolean; at: string }>;
+  /** A run that asked to see this revision as it is (askForLook), and the widths measured for it since. */
+  look?: { run: string; widths: number[] };
 }
 /** A page as it looks at one width: a JPEG, in base64. */
 export interface RenderPicture {
@@ -365,9 +367,9 @@ const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed
  * render check): only for the revision the draft holds now (a measurement of an older one is dropped), each finding
  * cut to its kind and 300 characters, at most 20 a width and three widths.
  *
- * A picture of the page shows the person's data, so it's kept only for the analyst's run that saved this revision, while
- * that run is working: it's gone once the run has looked (takeRenderPictures), once it ends (runs/ledger.ts
- * dropPictures) or once the draft is saved again.
+ * A picture of the page shows the person's data, so it's kept only for the analyst's run that saved this revision, or
+ * that asked to see it as it is (askForLook), while that run is working: it's gone once the run has looked
+ * (takeRenderPictures), once it ends (runs/ledger.ts dropPictures) or once the draft is saved again.
  */
 export async function saveRenderCheck(
   tx: TenantTx,
@@ -377,9 +379,8 @@ export async function saveRenderCheck(
 ): Promise<boolean> {
   // The run's row before the dashboard's, as a run's own save takes them: the other way round, the two can deadlock.
   const [by] = await tx.execute<{ run: string | null }>(sql`
-    select undo->>'runId' as run from app.dashboard_draft
-    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and revision = ${input.revision}
-      and undo->>'after' = revision`);
+    select ${PICTURED_FOR} as run from app.dashboard_draft r
+    where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId} and r.revision = ${input.revision}`);
   const building = by?.run ? await holdWorking(tx, actor.orgId, by.run) : false;
   await editable(tx, actor, dashboardId);
   const width = Math.round(input.width);
@@ -397,7 +398,7 @@ export async function saveRenderCheck(
   // it: the check runs that person's code, and what it measured is kept where they read it. Measured in someone else's
   // browser, it could carry what that person's own data drew back to the code's author.
   const [draft] = await tx.execute<{ check: StoredCheck | null; run: string | null }>(sql`
-    select r.render_check as check, r.undo->>'runId' as run
+    select r.render_check as check, ${PICTURED_FOR} as run
     from app.dashboard_draft r
     join app.dashboard d on d.org_id = r.org_id and d.id = r.dashboard_id
     where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId} and r.revision = ${input.revision}
@@ -412,9 +413,14 @@ export async function saveRenderCheck(
     ...(wanted && draft.check?.revision === input.revision ? draft.check.pictures : {}),
     ...(wanted && input.picture && isJpeg(input.picture) ? { [width]: input.picture } : {}),
   };
+  const look = draft.check?.revision === input.revision ? draft.check.look : undefined;
   const check: StoredCheck = {
     revision: input.revision,
     widths,
+    // Still loading, it's measured again: that width hasn't been looked at yet.
+    ...(look
+      ? { look: { run: look.run, widths: input.unsettled ? look.widths : [...new Set([...look.widths, width])] } }
+      : {}),
     ...(Object.keys(pictures).length ? { pictures } : {}),
   };
   await tx.execute(sql`
@@ -447,8 +453,48 @@ async function holdWorking(tx: TenantTx, orgId: string, runId: string, attempt?:
 }
 
 /**
- * The pictures of the draft as it is now, taken out: each is looked at once, by the run that saved it, and no copy of
- * what it shows stays. None for another run, which leaves them for the one they're for, or for a draft saved since.
+ * Asks the browser of whoever saved the draft to measure and picture it again as it is, for a run that didn't save it:
+ * someone says of a page they have open that it looks wrong, and the analyst sees what they see. Once a run for a
+ * revision, and never while the run that saved it is still working (its pictures are its own). Whether it's asked for
+ * now, by this call or an earlier one of this run.
+ */
+export async function askForLook(
+  tx: TenantTx,
+  actor: Actor,
+  dashboardId: string,
+  run: { id: string; attempt: number },
+): Promise<boolean> {
+  const [by] = await tx.execute<{ run: string | null }>(sql`
+    select ${PICTURED_FOR} as run from app.dashboard_draft r
+    where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId}`);
+  if (!by || !(await holdWorking(tx, actor.orgId, run.id, run.attempt))) return false;
+  if (by.run && by.run !== run.id && (await holdWorking(tx, actor.orgId, by.run))) return false;
+  await editable(tx, actor, dashboardId);
+  const [draft] = await tx.execute<{ check: StoredCheck | null; revision: string; run: string | null }>(sql`
+    select r.render_check as check, r.revision, ${PICTURED_FOR} as run
+    from app.dashboard_draft r
+    join app.dashboard d on d.org_id = r.org_id and d.id = r.dashboard_id
+    where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId} and r.revision is not null
+      and ${SAVED_BY} = ${actor.userId}::uuid
+    for update of r`);
+  if (!draft || draft.run !== by.run) return false;
+  const now = draft.check?.revision === draft.revision ? draft.check : null;
+  if (draft.run === run.id) return Boolean(now?.look);
+  const check: StoredCheck = {
+    revision: draft.revision,
+    widths: now?.widths ?? {},
+    look: { run: run.id, widths: [] },
+  };
+  await tx.execute(sql`
+    update app.dashboard_draft set render_check = ${JSON.stringify(check)}::jsonb
+    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and revision = ${draft.revision}`);
+  return true;
+}
+
+/**
+ * The pictures of the draft as it is now, taken out: each is looked at once, by the run that saved it or asked to see
+ * it, and no copy of what it shows stays. None for another run, which leaves them for the one they're for, or for a
+ * draft saved since.
  */
 export async function takeRenderPictures(
   tx: TenantTx,
@@ -460,9 +506,9 @@ export async function takeRenderPictures(
   await editable(tx, actor, dashboardId);
   if (!working) return [];
   const [row] = await tx.execute<{ check: StoredCheck | null }>(sql`
-    select render_check as check from app.dashboard_draft
-    where org_id = ${actor.orgId} and dashboard_id = ${dashboardId} and render_check ? 'pictures'
-      and render_check->>'revision' = revision and undo->>'runId' = ${run.id}
+    select r.render_check as check from app.dashboard_draft r
+    where r.org_id = ${actor.orgId} and r.dashboard_id = ${dashboardId} and r.render_check ? 'pictures'
+      and r.render_check->>'revision' = r.revision and ${PICTURED_FOR} = ${run.id}
     for update`);
   if (!row?.check?.pictures) return [];
   await tx.execute(sql`
@@ -785,6 +831,10 @@ export async function getDashboard(
  * saver of what's put back); a draft from before anyone saved by name is its owner's.
  */
 const SAVED_BY = sql`coalesce(r.updated_by, d.owner_id)`;
+/** The run a draft's pictures are for: the one that asked to see this revision, or else the one that saved it. */
+const PICTURED_FOR = sql`coalesce(
+  case when r.render_check->>'revision' = r.revision then r.render_check->'look'->>'run' end,
+  case when r.undo->>'after' = r.revision then r.undo->>'runId' end)`;
 
 /** A drawn revision, as definitionAt gives it: for a draft, who last saved it. */
 export interface DrawnRevision {
