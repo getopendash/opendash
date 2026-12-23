@@ -154,6 +154,11 @@ search mattered for one question: "our biggest deals" shares no word with the gu
 | Claude Sonnet 5.5 | 21/21 | 45 | $0.30 |
 | Claude Opus 5.5 | 21/21 | 46 | $0.67 |
 | Claude Fable 5.1 | 21/21 | 50 | $1.91 |
+| Claude Sonnet 5.6 | 21/21 | 47 | $0.41 |
+| Claude Opus 5.6 | 21/21 | 50 | $0.90 |
+
+The 5.6 models ran on 23 December 2026, with the guides too and search by words only; the others ran in October, on an
+earlier analyst, so their costs don't compare the models directly.
 
 The golden set doesn't separate these models on correctness; cost does. All 72 on each model, and models from
 other providers, are still to be measured.

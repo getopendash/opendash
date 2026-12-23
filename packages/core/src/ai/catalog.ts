@@ -83,6 +83,7 @@ const CLAUDE_LEVELS = { takes: ["low", "medium", "high", "xhigh", "max"], defaul
 const GPT_LEVELS = { takes: ["low", "medium", "high", "max"], default: "medium" } as const;
 const GEMINI_LEVELS = { takes: ["low", "high"], default: "high" } as const;
 const GOLDEN = { set: "golden", passed: 21, total: 21, on: "2026-10-10" } as const;
+const GOLDEN_5_6 = { set: "golden", passed: 21, total: 21, on: "2026-12-23" } as const;
 
 export const CATALOG: readonly CatalogModel[] = [
   {
@@ -105,7 +106,7 @@ export const CATALOG: readonly CatalogModel[] = [
     window: 1_000_000,
     levels: CLAUDE_LEVELS,
     price: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10 },
-    measured: null,
+    measured: GOLDEN_5_6,
   },
   {
     id: "claude-opus-5-5",
@@ -129,7 +130,7 @@ export const CATALOG: readonly CatalogModel[] = [
     window: 1_000_000,
     levels: CLAUDE_LEVELS,
     price: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
-    measured: null,
+    measured: GOLDEN_5_6,
   },
   {
     id: "claude-haiku-5-5",
