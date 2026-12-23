@@ -142,6 +142,13 @@ export function readPage(files: Record<string, string>): PageParts {
     }
   };
   visit(document);
+  // Forgotten, the page would open and nothing on it would ever come to life.
+  const forgotten = Object.hasOwn(files, "/app.js") ? "/app.js" : Object.keys(files).find((f) => /\.(js|ts)$/.test(f));
+  if (forgotten && !out.scripts.length && !out.problems.length)
+    out.problems.push({
+      file: PAGE,
+      message: `The page runs none of its scripts: <script src="${forgotten.slice(1)}"></script> goes at the end of its <body>.`,
+    });
 
   const root = document.childNodes.find((n): n is Tree.Element => tree.isElementNode(n) && n.tagName === "html");
   const body = root?.childNodes.find((n): n is Tree.Element => tree.isElementNode(n) && n.tagName === "body");

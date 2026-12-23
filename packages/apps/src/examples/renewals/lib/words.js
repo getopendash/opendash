@@ -34,7 +34,7 @@ export function next(c, waiting, unpaid) {
   if (empty < 0)
     all.push([seat * -empty, money(seat * -empty), "a year more", `Offer ${many(-empty, "more seat")}`, `${many(c.people, "person", "people")} have an account on ${many(c.seats, "seat")}.`]);
   if (c.unpaid_invoices)
-    all.push([unpaid?.amount ?? c.yearly, unpaid ? format(unpaid.amount) : many(c.unpaid_invoices, "invoice"), unpaid ? `${unpaid.detail} not paid` : "not paid", "Settle the open invoice first", `${unpaid ? `It was sent on ${day(unpaid.at)}. ` : ""}Nobody renews with a bill in dispute.`]);
+    all.push([c.yearly * 1.2, unpaid ? format(unpaid.amount) : many(c.unpaid_invoices, "invoice"), unpaid ? `${unpaid.detail} not paid` : "not paid", "Settle the open invoice first", `${unpaid ? `It was sent on ${day(unpaid.at)}. ` : ""}Nobody renews with a bill in dispute.`]);
   if (c.open_tickets)
     all.push([c.yearly / 10, many(c.oldest_open_days, "day"), "without an answer", waiting ? `Answer “${waiting.label}”` : "Answer their open ticket", waiting ? `${waiting.detail[0].toUpperCase()}${waiting.detail.slice(1)} priority, sent on ${day(waiting.at)}.` : ""]);
   if (c.ratings > 1 && c.rating <= 2.5)

@@ -26,14 +26,15 @@ opendash.query("q_soon", (q) => {
 
 opendash.query("q_renewals", (q) => {
   if (q.status === "error") {
+    $("when").textContent = "";
     $("say").innerHTML = html`The renewals didn't load: ${q.error} <button type="button">Try again</button>`;
     $("say").lastElementChild.onclick = q.retry;
   }
   if (q.status !== "ok") return;
-  const first = !renewals;
   renewals = q;
   rows = q.rows;
-  if (first) pick(rows.find((r) => String(r.account_id) === String(opendash.record)) ?? soonest());
+  if (!rows.length) $("when").textContent = "No customer pays by the year, so nothing renews.";
+  else if (!c) pick(rows.find((r) => String(r.account_id) === String(opendash.record)) ?? soonest());
   else {
     c = rows.find((r) => r.account_id === c.account_id) ?? c; // a new answer has new rows
     drawHold();

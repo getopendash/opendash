@@ -35,6 +35,10 @@ export async function openApp(
     definition?: Definition;
     /** Work kept before it opens, by dataset and record. */
     had?: Record<string, Record<string, Partial<WorkState["work"][number]>>>;
+    /** What the source says, for an App on other data than the desk's; a text is why it failed. */
+    answers?: (ask: { query: string; record?: string | number }) => ReturnType<typeof answer> | string;
+    /** Handed over as soon as it's loaded, its answers still to come (or never, when one fails). */
+    early?: boolean;
     /** How long the source takes to answer a query, in ms. */
     slowQuery?: (query: string) => number;
     /** How long the server takes to answer a change, in ms. */
@@ -66,11 +70,11 @@ export async function openApp(
     if (name === DASHBOARD_TOOLS.query) {
       const waits = (a.requests as { query: string }[]).map((r) => opts.slowQuery?.(r.query) ?? 0);
       if (Math.max(...waits) > 0) await new Promise((r) => setTimeout(r, Math.max(...waits)));
-      return (a.requests as { id: string; query: string; record?: string | number }[]).map((r) => ({
-        id: r.id,
-        status: "ok",
-        result: { requestId: r.id, ...answer(r) },
-      }));
+      return (a.requests as { id: string; query: string; record?: string | number }[]).map((r) => {
+        const got = (opts.answers ?? answer)(r);
+        if (typeof got === "string") return { id: r.id, status: "failed", error: got };
+        return { id: r.id, status: "ok", result: { requestId: r.id, ...got } };
+      });
     }
     if (name !== DASHBOARD_TOOLS.work) return null;
     const set = a.set as (Record<string, string | null> & { key: string }) | undefined;
@@ -139,11 +143,11 @@ addEventListener("message", async (e) => {
   await page.setViewportSize({ width: Math.max(width, 600), height: 900 });
   await page.goto(`${HOST}/`);
   await page.waitForFunction(
-    (marks) =>
+    ([marks, name]) =>
       (window as never as { said: { method: string; params: { name?: string } }[] }).said.some(
-        (m) => m.method === marks && m.params.name === "answers",
+        (m) => m.method === marks && m.params.name === name,
       ),
-    FRAME_METHODS.mark,
+    [FRAME_METHODS.mark, opts.early ? "loaded" : "answers"] as const,
   );
   const frame = page.frames().find((f) => f.url().startsWith(FRAMES));
   if (!frame) throw new Error("The frame isn't there.");

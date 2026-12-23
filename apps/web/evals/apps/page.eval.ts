@@ -1,7 +1,9 @@
+import type { Definition } from "@opendash/apps/dashboard";
 import { PAGE_DTS } from "@opendash/apps/kit-reference";
-import { FRAME_METHODS } from "@opendash/apps/protocol";
+import { FRAME_METHODS, HOST_METHODS, PICTURE_PREFIX } from "@opendash/apps/protocol";
 import { expect, test } from "@playwright/test";
 import { openApp } from "./desk";
+import { manifest } from "./tickets";
 
 // biome-ignore-start lint/plugin: an App's own colours, which is what these check
 /** The App's colours, as a browser gives them back. */
@@ -247,6 +249,81 @@ opendash.query("q_late", (q) => {
     await desk.frame.getByRole("button", { name: "Take" }).click();
     await expect(desk.frame.locator("#queue p")).toHaveText("taken, at 0");
   });
+
+  test("takes OpenDash's filters and summary where it wants them, and sets a filter from its own button", async ({
+    page,
+  }) => {
+    const definition = {
+      ...manifest,
+      filters: {
+        f_period: { kind: "period", label: "Opened", default: "last_12_months" },
+        f_priority: { kind: "select", label: "Priority", options: ["high", "low"], default: [] },
+      },
+      queries: {
+        ...manifest.queries,
+        q_all: { ...manifest.queries.q_all, filters: { f_priority: "priority", f_period: "opened" } },
+      },
+      summaries: { s_week: { queries: ["q_week"], prompt: "what changed" } },
+    } as Definition;
+    const desk = await openApp(
+      page,
+      {
+        ...PAGE,
+        "/index.html":
+          '<div id="period"></div><div id="all"></div><div id="words"></div><button id="high">High only</button><p id="said"></p><script src="app.js"></script>',
+        "/app.js": `const $ = (id) => document.getElementById(id);
+opendash.draw($("period"), "Filter", { id: "f_period" });
+opendash.draw($("all"), "Filters");
+opendash.draw($("words"), "Summary", { id: "s_week" });
+const priority = opendash.filter("f_priority");
+const say = () => { $("said").textContent = [priority.value].flat().join() || "every priority"; };
+opendash.query("q_all", say);
+opendash.onChange(say);
+$("high").addEventListener("click", () => priority.set(["high"]));`,
+      },
+      { definition },
+    );
+    await expect(desk.frame.locator("#period")).toContainText("Last 12 months");
+    await expect(desk.frame.locator("#all")).toContainText("Priority");
+    await expect(desk.frame.locator("#words p").first()).toBeVisible();
+    await expect(desk.frame.locator("#said")).toHaveText("every priority");
+    await desk.frame.locator("#high").click();
+    await expect(desk.frame.locator("#said")).toHaveText("high");
+    expect(await desk.said(FRAME_METHODS.error)).toEqual([]);
+  });
+
+  test("can be selected piece by piece: its markup by its line, what its script drew by the element around it", async ({
+    page,
+  }) => {
+    const desk = await openApp(page, PAGE);
+    await expect(desk.frame.locator("article h2").first()).toBeVisible();
+    await page.evaluate(
+      (method) =>
+        document
+          .querySelector("iframe")
+          ?.contentWindow?.postMessage({ jsonrpc: "2.0", method, params: { on: true } }, "*"),
+      HOST_METHODS.pick,
+    );
+    await desk.frame.locator("h1").click();
+    await desk.frame.locator("article h2").first().click();
+    await expect
+      .poll(async () => ((await desk.said(FRAME_METHODS.picked)) as { src?: string }[]).map((p) => p.src))
+      .toEqual([expect.stringMatching(/^\/index\.html:5:/), expect.stringMatching(/^\/index\.html:6:/)]);
+    // Selecting presses nothing on the page.
+    expect(desk.saved).toEqual([]);
+  });
+
+  for (const width of [1280, 390])
+    test(`is measured and pictured for the analyst at ${width}px`, async ({ page }, info) => {
+      const desk = await openApp(page, PAGE, { width });
+      const { picture, findings } = await desk.probe();
+      expect(picture?.startsWith(PICTURE_PREFIX)).toBe(true);
+      const jpeg = Buffer.from((picture ?? "").slice(PICTURE_PREFIX.length), "base64");
+      await info.attach("picture", { body: jpeg, contentType: "image/jpeg" });
+      // A blank page packs into next to nothing.
+      expect(jpeg.length).toBeGreaterThan(12_000);
+      expect(findings.filter((f) => /script|error/i.test(JSON.stringify(f)))).toEqual([]);
+    });
 
   test("the page's object is what its reference says", async ({ page }) => {
     const desk = await openApp(page, PAGE);

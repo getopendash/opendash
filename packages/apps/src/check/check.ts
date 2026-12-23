@@ -57,7 +57,7 @@ const PLAIN_NAME = /^[\w-]{1,64}$/;
  * of allowed folders once refused /pages), each a plain name, ending in a plain name and one extension.
  */
 export function appPathProblem(path: string): string | null {
-  if (!path.startsWith("/")) return "A file's path starts at the App's root, like /components/Queue.tsx.";
+  if (!path.startsWith("/")) return "A file's path starts at the App's root, like /lib/draw.js.";
   const parts = path.slice(1).split("/");
   if (parts.length > APP_MAX_PARTS) return `A file sits at most ${APP_MAX_PARTS - 1} folders deep.`;
   const file = parts.at(-1) ?? "";

@@ -179,7 +179,13 @@ export function checkRules(files: Map<string, string>, { page = false }: { page?
       ) {
         const m = n.moduleSpecifier.text;
         if (!(m.startsWith("./") || m.startsWith("../") || m === "react" || m === "@opendash/app"))
-          add("import", n, `Imports are limited to its own files, react and @opendash/app; remove “${m}”.`);
+          add(
+            "import",
+            n,
+            page
+              ? `A page's script imports its own files only (./lib/…), and opendash is there already; remove “${m}”.`
+              : `Imports are limited to its own files, react and @opendash/app; remove “${m}”.`,
+          );
       }
       if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword)
         add("secure", n, "Dynamic import() isn't allowed in an App.");
@@ -273,7 +279,7 @@ export function checkRules(files: Map<string, string>, { page = false }: { page?
             add(
               "typed-figure",
               n,
-              "An array of numbers is typed data. Read it with useQuery, or declare it with useAssumption. (Positions counted from 0 or 1, even steps from 0 to 1 or to 100, and page sizes in something named pageSizes are fine.)",
+              `An array of numbers is typed data. ${page ? "Read it with opendash.query." : "Read it with useQuery, or declare it with useAssumption."} (Positions counted from 0 or 1, even steps from 0 to 1 or to 100, and page sizes in something named pageSizes are fine.)`,
             );
         } else if (
           els.length >= 3 &&
@@ -288,7 +294,11 @@ export function checkRules(files: Map<string, string>, { page = false }: { page?
               ),
           )
         )
-          add("typed-figure", n, "A table of numbers is typed data. Read it with useQuery.");
+          add(
+            "typed-figure",
+            n,
+            `A table of numbers is typed data. Read it with ${page ? "opendash.query" : "useQuery"}.`,
+          );
       }
       if (ts.isJsxText(n) && FIGURE.test(n.text))
         add(

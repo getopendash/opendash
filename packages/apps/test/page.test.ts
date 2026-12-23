@@ -125,6 +125,14 @@ export default function App() { const q = useQuery("${id}"); const w = useWork(q
     );
   });
 
+  it("says so when a page never loads the script written for it", () => {
+    const said = readPage({ "/index.html": "<h1>Tickets</h1>", "/app.js": "opendash.query('q_queue', () => {});" });
+    expect(said.problems.map((p) => p.message)).toEqual([
+      'The page runs none of its scripts: <script src="app.js"></script> goes at the end of its <body>.',
+    ]);
+    expect(readPage({ "/index.html": "<h1>Tickets</h1>" }).problems).toEqual([]);
+  });
+
   it("the example the analyst reads passes its own check, and is the one in the folder", async () => {
     const own = renewalsManifest("0190a000-0000-7000-8000-000000000001");
     const r = await checkParts({ files: RENEWALS_FILES, definition: own });

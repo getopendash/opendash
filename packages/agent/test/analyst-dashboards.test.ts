@@ -1019,12 +1019,32 @@ describe("the analyst builds dashboards", () => {
           }),
         ),
       async () => step(call("dashboard_open", { dashboard_id: made, path: "/app.js" })),
+      // The person's browser has measured it meanwhile.
+      async () => {
+        const [d] = await s.t.owner<{ revision: string }[]>`
+          select revision from app.dashboard_draft where dashboard_id = ${made}`;
+        for (const width of [390, 760, 1280])
+          await s.tenant((tx) =>
+            dashboards.saveRenderCheck(tx, { orgId: s.orgId, userId: s.userId }, made, {
+              revision: d?.revision ?? "",
+              width,
+              findings: [],
+              ...(width === 760 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
+            }),
+          );
+        return step(call("app_check", { dashboard_id: made }));
+      },
       answered("Signups is ready as a draft."),
     ]);
     expect((await run(model, built.runId))?.status).toBe("succeeded");
     expect(lastResult(prompts[2])).toMatch(/\/app\.js.*There's no query q_counts in the manifest/);
     expect(lastResult(prompts[3])).toContain('"saved":"draft"');
     expect(lastResult(prompts[4])).toContain("q_count");
+    // It's shown its own page, on a computer and on a phone, before it says it's done.
+    expect(lastResult(prompts[5])).toContain('"look"');
+    expect(((prompts[5]?.at(-1)?.content ?? []) as { type: string }[]).filter((c) => c.type === "file")).toHaveLength(
+      2,
+    );
     const actor = { orgId: s.orgId, userId: s.userId };
     const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
     expect(after?.files["/index.html"]).toBe(page["/index.html"]);
