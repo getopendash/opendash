@@ -169,7 +169,8 @@ const deps = {
     withTenantOn(s.t.app, { orgId, userId }, fn),
   secrets: s.secrets,
   edition: "community" as const,
-  model: createModelResolver({ withTenant: s.deps.withTenant, secrets: s.secrets }),
+  // A model without a score yet runs here and nowhere else: this is what gives it one.
+  model: createModelResolver({ withTenant: s.deps.withTenant, secrets: s.secrets, measuring: true }),
   now: () => new Date(NOW),
   ...(embedder ? { embedder: async () => embedder } : {}),
 };

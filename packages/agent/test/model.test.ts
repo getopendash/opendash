@@ -70,6 +70,20 @@ describe("OpenDash's own runs", () => {
     expect(r.providerOptions).toEqual({ gateway: { disallowPromptTraining: true } });
   });
 
+  it("never use a model that isn't measured yet, but for the golden set, which measures it", async () => {
+    expect(await failure(resolve("claude-sonnet-5-6", DEPLOYMENT))).toBe(
+      "Claude Sonnet 5.6 isn't offered through OpenDash here: choose another, or ask an admin to offer it in Settings → AI.",
+    );
+    const measuring = createModelResolver({
+      withTenant: s.deps.withTenant,
+      secrets: s.secrets,
+      env: DEPLOYMENT,
+      measuring: true,
+    });
+    const r = await measuring({ orgId: s.orgId, runId: "r", modelId: "claude-sonnet-5-6", provider: "opendash" });
+    expect(idOf(r)).toBe("claude-sonnet-5-6");
+  });
+
   it("fail at once, saying what's missing, or that a model isn't allowed", async () => {
     expect(await failure(resolve("gpt-6.1-sol", DEPLOYMENT))).toBe(
       "OpenDash doesn't offer GPT-6.1 Sol: ask again with another model.",
