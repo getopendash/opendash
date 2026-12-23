@@ -1,0 +1,120 @@
+import { RENEWALS_FILES, renewalsManifest } from "@opendash/apps/examples";
+import { PAGE_DTS } from "@opendash/apps/kit-reference";
+import type { BuiltinSkill } from "./index";
+
+/** The example's manifest as the skill shows it: its SQL named, not written out. */
+const manifest = () => {
+  const { datasets, ...rest } = renewalsManifest("<the source's id>");
+  const short = Object.fromEntries(
+    Object.entries(datasets ?? {}).map(([name, d]) => [name, { ...d, ...("sql" in d ? { sql: "select …" } : {}) }]),
+  );
+  return JSON.stringify({ ...rest, datasets: short }, null, 1);
+};
+
+/** The example in two files, each short enough to be read in one go: what it says and how it looks, then its scripts. */
+const LOOK = (file: string) => !file.endsWith(".js") || file === "/lib/words.js";
+const shown = (which: (file: string) => boolean) =>
+  Object.entries(RENEWALS_FILES)
+    .filter(([file]) => which(file))
+    .map(([file, source]) => `## ${file}\n\n\`\`\`${file.slice(file.lastIndexOf(".") + 1)}\n${source.trim()}\n\`\`\``)
+    .join("\n\n");
+
+/**
+ * How an App is written: a web page in HTML, CSS and a script, with one object for its data. The look is the
+ * analyst's, for this subject; what's here is what the frame allows, how the data arrives, and one App made well, whole.
+ */
+export const pageCraft: BuiltinSkill = {
+  name: "page-craft",
+  title: "Page craft",
+  version: 1,
+  description:
+    "Writing or changing an App's page: HTML, CSS and JavaScript, the opendash object its data comes through, light and dark, small screens",
+  body: `An App is a web page. Write it the way you'd write one by hand: any layout, any look, your own type sizes, colours, drawings and motion. Nothing of OpenDash's is on it unless you put it there.
+
+## Files
+
+- \`/index.html\`: the page's markup, whole, with a \`<link rel="stylesheet" href="styles.css">\` and a \`<script src="app.js">\`.
+- \`/styles.css\`: its look. A \`<style>\` in the page works too. Tailwind classes used in the markup or the scripts are compiled for you; plain CSS is just as good.
+- \`/app.js\`: what makes it live, plain JavaScript. It imports your own files (\`import { say } from "./lib/words.js"\`); keep drawing and wording in \`/lib\` once \`/app.js\` passes about 200 lines.
+
+The page is closed off, and the save says so where you forget: nothing loads from outside (no script, font, image or stylesheet by address, no \`fetch\`), no \`<a>\`, \`<form>\`, \`<iframe>\`, \`<audio>\` or \`<video>\`, no \`onclick="…"\` (use \`addEventListener\`), no \`location\`, no storage. Whatever is pressed is a \`<button>\`. Draw pictures and icons as inline SVG, or a \`<canvas>\`.
+
+## Type, light and dark
+
+Geist and Geist Mono are there (\`font-family: Geist, sans-serif\`, every weight from 100 to 900); any other face is one the person's computer has. The page opens in their theme: keep your colours in variables, once for light, once for dark, and look at both.
+
+\`\`\`css
+:root { --page: …; --ink: …; --soft: …; --line: …; }
+:root[data-theme="dark"] { --page: …; --ink: …; --soft: …; --line: …; }
+\`\`\`
+
+OpenDash's own pieces (\`opendash.draw\`, \`opendash.chart\`) take \`--background\`, \`--surface\`, \`--foreground\`, \`--muted\`, \`--border\`, \`--accent\` and \`--chart-1\` to \`--chart-6\` from your \`:root\`. Set them to your colours when you use a piece.
+
+## Its data
+
+\`\`\`ts
+${PAGE_DTS.trim()}
+\`\`\`
+
+- \`tell\` runs often: first with \`status: "loading"\`, again when the answer is in, again whenever it changes. Draw from it, don't add to what's there. Say what's loading in the shape of what's coming, say an error in words with a way to try again (\`q.retry\`), and say so when there's nothing.
+- Write into the page with \`opendash.html\`, so a name with a \`<\` in it stays a name. Keep an input outside anything you write again on a new answer, or the person loses what they were typing.
+- A record's own queries (\`"record"\` in the manifest) answer for the record you ask: \`const story = opendash.query("q_story", draw, { record: id }); story.ask({ record: next })\`.
+- Work is the team's: \`q.work.of(id)\` says who has it, \`q.work.set(id, { ownerId: q.work.me })\` from a press. Show the buttons when \`q.work.canWork\`.
+- An element you give to \`opendash.draw\` is the piece's: put nothing else in it.
+- Ask for what a screen needs together, as the script starts. A query that waits for another's answer makes the person wait twice.
+
+## Numbers
+
+Every number on the page comes from an answer: a row's own value, or one worked out from its rows in the script. Never type one in, not in the markup and not as an example; the save refuses money, percentages, decimals and separated thousands written in text. A total over many rows is a query of measures: draw it with \`q.show(0, "worth", "money")\` and pressing it opens the rows behind it.
+
+## Small screens
+
+It's seen full width, beside the analyst (600 to 800px) and on a phone (390px). In here \`@media (max-width: …)\` is the page's own width. Grid columns that hold text or a drawing are \`minmax(0, 1fr)\`; a drawing sized in pixels is drawn again when its room changes (\`ResizeObserver\`).
+
+## Before you save
+
+- Real elements: buttons, headings, lists, a label on every input. Anything done with the pointer is done with the keyboard too. A colour that means something is also said in words.
+- Motion that helps the eye follow a change, off under \`prefers-reduced-motion\`.
+- Look at it as someone who opens it for the first time: what do they see first, and is it what they came for?
+
+One App made well, whole: /skills/opendash/page-craft/example.md (how it was decided, its words and its look), then example-scripts.md beside it. Read them before your first page in a conversation.`,
+  references: [
+    {
+      file: "example.md",
+      title: "Page craft: one App, whole",
+      body: `# Renewals: one App, whole
+
+For whoever keeps yearly customers. Read it for how it was decided and how the code is put together. Its layout, colours and words are its own: a page about something else that comes out looking like this one was copied, not designed.
+
+How it was decided:
+- **One subject.** They prepare one conversation at a time, so one customer fills the page, name first and very large. The other customers are a thin year of bars above, there to move along, not a table.
+- **Said, not labelled.** What matters about the customer is three sentences a colleague would say out loud, the figures in bold, not a row of boxes with a number in each.
+- **A drawing of the thing itself.** They pay for seats, so the seats are drawn, one square each: used, taken, empty. You see the empty ones before you read how many. Their history is lines from the day each person joined to the day they were last seen.
+- **One idea for colour.** The panel takes the colour of how much the customer uses what they pay for, and the year above uses the same three. Everything else is black on white, so the colour is always news.
+- **What to do next, and what it's worth.** Each step comes from this customer's own numbers, the most money first. Then a button to take it on, and a line to leave the team a note.
+
+What to take is the method: find the one thing the page is about, say it in words, draw it in its own shape, give colour one meaning, and end in what to do.
+
+## The manifest
+
+\`\`\`json
+${manifest()}
+\`\`\`
+
+${shown(LOOK)}
+
+Its scripts that draw and listen: /skills/opendash/page-craft/example-scripts.md.
+`,
+    },
+    {
+      file: "example-scripts.md",
+      title: "Page craft: the example's scripts",
+      body: `# Renewals: the scripts
+
+\`/app.js\` asks and listens; \`/lib/draw.js\` draws the year, the seats and the history. The words are in example.md.
+
+${shown((file) => !LOOK(file))}
+`,
+    },
+  ],
+};

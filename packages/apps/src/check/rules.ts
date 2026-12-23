@@ -63,9 +63,9 @@ const LAYOUT_PROPS = new Set([
 ]);
 // A figure in fixed text: money, a percentage, a number with separators, or a decimal. A plain whole number (an id,
 // a year, "Top 10") isn't one.
-const FIGURE = /(\$\s?\d)|(\d\s?%)|(\d{1,3}(,\d{3})+)|(\d+\.\d+)/;
+export const FIGURE = /(\$\s?\d)|(\d\s?%)|(\d{1,3}(,\d{3})+)|(\d+\.\d+)/;
 // Elements the runtime's lockdown refuses to create: caught here, so it's a build error with a fix, not a crash.
-const BANNED_TAGS = new Set([
+export const BANNED_TAGS = new Set([
   "a",
   "area",
   "link",
@@ -121,7 +121,12 @@ function notData(array: ts.ArrayLiteralExpression, sf: ts.SourceFile): boolean {
   return PAGE_SIZES.test(named.name.getText(sf)) && numbers.every((n) => Number.isInteger(n) && n >= 5 && n <= 500);
 }
 
-export function checkRules(files: Map<string, string>): Finding[] {
+/** What a free page may name that a React App may not: its own document, and HTML put into it (the frame cleans it). */
+const PAGE_MAY = new Set(["document", "innerHTML", "outerHTML", "insertAdjacentHTML"]);
+
+export function checkRules(files: Map<string, string>, { page = false }: { page?: boolean } = {}): Finding[] {
+  const bannedId = (name: string) => BANNED_IDS.has(name) && !(page && PAGE_MAY.has(name));
+  const bannedProp = (name: string) => BANNED_PROPS.has(name) && !(page && PAGE_MAY.has(name));
   const out: Finding[] = [];
   for (const [file, text] of files) {
     if (!/\.(tsx?|jsx?)$/.test(file)) continue;
@@ -180,7 +185,11 @@ export function checkRules(files: Map<string, string>): Finding[] {
         add("secure", n, "Dynamic import() isn't allowed in an App.");
       // ---- the secure step
       if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && BANNED_CALLS.has(n.expression.text))
-        add("secure", n, `${n.expression.text}() isn't allowed: an App reads data only through useQuery.`);
+        add(
+          "secure",
+          n,
+          `${n.expression.text}() isn't allowed: an App reads data only through ${page ? "opendash.query" : "useQuery"}.`,
+        );
       if (
         ts.isCallExpression(n) &&
         ts.isIdentifier(n.expression) &&
@@ -200,9 +209,9 @@ export function checkRules(files: Map<string, string>): Finding[] {
         ts.isParameter(n.parent) ||
         ts.isJsxAttribute(n.parent) ||
         ts.isShorthandPropertyAssignment(n.parent);
-      if (ts.isIdentifier(n) && BANNED_IDS.has(n.text) && !declared.has(n.text) && !isName(n))
+      if (ts.isIdentifier(n) && bannedId(n.text) && !declared.has(n.text) && !isName(n))
         add("secure", n, `“${n.text}” isn't allowed: the frame has no parent, storage or cookies of its own.`);
-      if (ts.isPropertyAccessExpression(n) && BANNED_PROPS.has(n.name.text) && !ts.isJsxAttribute(n.parent)) {
+      if (ts.isPropertyAccessExpression(n) && bannedProp(n.name.text) && !ts.isJsxAttribute(n.parent)) {
         const obj = n.expression.getText(sf);
         if (
           ["window", "document", "self", "globalThis", "navigator"].includes(obj) ||
@@ -244,6 +253,16 @@ export function checkRules(files: Map<string, string>): Finding[] {
         add("secure", n, "document.write isn't allowed.");
 
       // ---- typed figures: numbers belong in queries or declared assumptions
+      if (page && (ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n))) {
+        // Markup written in a script: what stands between its tags is read, never a size in an attribute.
+        const text = ts.isTemplateExpression(n)
+          ? [n.head.text, ...n.templateSpans.map((s) => s.literal.text)].join("\u0000")
+          : n.text;
+        const words = text.includes("<") ? text.replace(/<[^>]*>/g, " ") : "";
+        const typed = FIGURE.exec(words);
+        if (typed)
+          add("typed-figure", n, `A figure in fixed text (“${typed[0]}”). Put numbers in from a query's answer.`);
+      }
       if (ts.isArrayLiteralExpression(n) && !insideCall(n, "useAssumption")) {
         const els = n.elements;
         if (

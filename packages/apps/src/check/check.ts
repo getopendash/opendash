@@ -14,7 +14,8 @@ import ts from "typescript";
 import type { Definition } from "../dashboard/definition";
 import type { Catalog } from "../protocol";
 import { appCss, stylesProblems } from "./css";
-import { LIMITS } from "./limits";
+import { hasPage, isPage, LIMITS, PAGE } from "./limits";
+import { type PageParts, pageCalls, readPage } from "./page";
 import { checkRules, type Finding, importsFromApp } from "./rules";
 import { idsDts, RUNTIME_DTS } from "./types";
 
@@ -44,8 +45,8 @@ export interface CheckResult {
   ms: number;
 }
 
-/** What an App's files may be: its code and its stylesheets. */
-const APP_EXTENSIONS = [".tsx", ".ts", ".css"];
+/** What an App's files may be: its page or its code, and its stylesheets. */
+const APP_EXTENSIONS = [".tsx", ".ts", ".css", ".html", ".js"];
 /** How deep an App's folders go: /pages/customer/Panel.tsx at most. */
 const APP_MAX_PARTS = 3;
 /** A folder's or a file's name: letters, digits, - and _. */
@@ -62,6 +63,8 @@ export function appPathProblem(path: string): string | null {
   const file = parts.at(-1) ?? "";
   const extension = APP_EXTENSIONS.find((x) => file.endsWith(x));
   if (!extension) return `A file is ${APP_EXTENSIONS.join(", ")}.`;
+  if (extension === ".html" && path !== PAGE)
+    return `An App has one HTML file, ${PAGE}: its other screens are sections of it, shown and hidden by its script.`;
   const names = [...parts.slice(0, -1), file.slice(0, -extension.length)];
   if (!names.every((name) => PLAIN_NAME.test(name)))
     return "Folder and file names are letters, digits, - and _ (no dots, no spaces).";
@@ -78,11 +81,12 @@ export const stylesheetsOf = (files: PartFiles) =>
 export function fileProblems(files: PartFiles): Problem[] {
   const out: Problem[] = [];
   const names = Object.keys(files);
-  if (names.length && !Object.hasOwn(files, "/App.tsx"))
+  if (names.length && !hasPage(files))
     out.push({
-      message:
-        "An App's page, /App.tsx, isn't written yet: write it with these files (nothing is saved until the App builds).",
+      message: `An App's page isn't written yet, ${PAGE} (or /App.tsx for one in React): write it with these files (nothing is saved until the App builds).`,
     });
+  if (isPage(files) && Object.hasOwn(files, "/App.tsx"))
+    out.push({ message: `An App has one page: ${PAGE} or /App.tsx. Remove the other (null in files).` });
   if (names.length > LIMITS.files)
     out.push({ message: `An App has at most ${LIMITS.files} files; this one has ${names.length}.` });
   let total = 0;
@@ -131,7 +135,19 @@ const entryOf = (css: string) =>
     "",
   ].join("\n");
 
-function closedFs(files: PartFiles, css: string): esbuild.Plugin {
+/** A free page's entry: its markup and styles, and its scripts, run once its markup is in the frame. */
+const pageEntryOf = (page: PageParts, css: string) =>
+  [
+    'import { registerPage } from "@opendash/app";',
+    `registerPage(${JSON.stringify({ html: page.html, css, body: page.body })}, () => {`,
+    ...page.scripts.map((file) => `  require(${JSON.stringify(`.${file}`)});`),
+    "});",
+    "",
+  ].join("\n");
+/** A script written in the page is a file of the build alone: what's wrong in it is said where it stands. */
+const whereWritten = (file: string) => (/^\/index\.html\.\d+\.js$/.test(file) ? PAGE : file);
+
+function closedFs(files: PartFiles, entry: string): esbuild.Plugin {
   return {
     name: "app-files",
     setup(b) {
@@ -140,7 +156,7 @@ function closedFs(files: PartFiles, css: string): esbuild.Plugin {
         if (GLOBALS[args.path]) return { path: args.path, namespace: "od-global" };
         if (args.path.startsWith("./") || args.path.startsWith("../")) {
           const base = path.posix.normalize(path.posix.join(path.posix.dirname(args.importer), args.path));
-          for (const c of [base, `${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`]) {
+          for (const c of [base, `${base}.tsx`, `${base}.ts`, `${base}.js`, `${base}/index.tsx`, `${base}/index.ts`]) {
             if (Object.hasOwn(files, c)) return { path: c, namespace: "app" };
           }
           return { errors: [{ text: `There's no file "${args.path}" among the App's files.` }] };
@@ -154,18 +170,23 @@ function closedFs(files: PartFiles, css: string): esbuild.Plugin {
         loader: "js",
       }));
       b.onLoad({ filter: /.*/, namespace: "app" }, (args) => {
-        if (args.path === ENTRY) return { contents: entryOf(css), loader: "tsx" };
+        if (args.path === ENTRY) return { contents: entry, loader: "tsx" };
         const src = Object.hasOwn(files, args.path) ? files[args.path] : undefined;
         if (src == null) return { errors: [{ text: `There's no file ${args.path} among the App's files.` }] };
-        return { contents: src, loader: args.path.endsWith(".ts") ? "ts" : "tsx" };
+        return { contents: src, loader: args.path.endsWith(".js") ? "js" : args.path.endsWith(".ts") ? "ts" : "tsx" };
       });
     },
   };
 }
 
-async function bundle(files: PartFiles): Promise<{ ok: true; code: string } | { ok: false; errors: Problem[] }> {
+async function bundle(
+  files: PartFiles,
+  page: PageParts | null,
+): Promise<{ ok: true; code: string } | { ok: false; errors: Problem[] }> {
   try {
-    const css = await appCss(files);
+    const tailwindAndSheets = await appCss(files);
+    const css = page?.css ? `${tailwindAndSheets}\n${page.css}` : tailwindAndSheets;
+    const all = page ? { ...files, ...page.inline } : files;
     const res = await esbuild.build({
       entryPoints: ["entry"],
       bundle: true,
@@ -181,14 +202,15 @@ async function bundle(files: PartFiles): Promise<{ ok: true; code: string } | { 
       footer: { js: "}catch(e){window.__OD_APP__.appFailed?.(e)}" },
       target: "es2022",
       charset: "utf8",
-      plugins: [closedFs(files, css)],
+      plugins: [closedFs(all, page ? pageEntryOf(page, css) : entryOf(css))],
       logLevel: "silent",
     });
     return { ok: true, code: res.outputFiles[0]?.text ?? "" };
   } catch (e) {
     const failure = e as esbuild.BuildFailure;
     const errors = failure.errors?.map((x) => ({
-      file: x.location?.file && x.location.file !== ENTRY ? x.location.file : undefined,
+      file:
+        x.location?.file && x.location.file !== ENTRY ? whereWritten(x.location.file.replace(/^app:/, "")) : undefined,
       line: x.location?.line,
       message: x.text,
     })) ?? [{ message: String(e) }];
@@ -294,8 +316,21 @@ export async function checkParts(input: {
   const t0 = performance.now();
   const errors = fileProblems(input.files);
   if (errors.length) return { ok: false, errors, rules: [], ms: Math.round(performance.now() - t0) };
-  const rules = checkRules(new Map(Object.entries(input.files)));
-  const bundled = await bundle(input.files);
+  const page = isPage(input.files) ? readPage(input.files) : null;
+  const rules = checkRules(new Map(Object.entries({ ...input.files, ...page?.inline })), { page: page !== null }).map(
+    (f) => ({ ...f, file: whereWritten(f.file) }),
+  );
+  if (page) {
+    errors.push(
+      ...page.problems,
+      ...pageCalls({ ...input.files, ...page.inline }, input.definition).map((p) => ({
+        ...p,
+        file: whereWritten(p.file),
+      })),
+    );
+    rules.push(...page.figures);
+  }
+  const bundled = await bundle(input.files, page);
   errors.push(...(bundled.ok ? [] : bundled.errors));
   errors.push(...typecheck(input.files, idsDts(input.definition, input.catalogs)));
   // Work asked of queries that declare none answers nothing: said here, before anyone meets a button that does nothing.
@@ -354,8 +389,10 @@ export function describeProblems(result: CheckResult, files: PartFiles = {}, max
  */
 export async function previewParts(files: PartFiles): Promise<{ bundle: string; bundleHash: string } | null> {
   if (fileProblems(files).length) return null;
-  if (checkRules(new Map(Object.entries(files))).some((r) => r.rule === "secure" || r.rule === "import")) return null;
-  const bundled = await bundle(files);
+  const page = isPage(files) ? readPage(files) : null;
+  const rules = checkRules(new Map(Object.entries({ ...files, ...page?.inline })), { page: page !== null });
+  if (rules.some((r) => r.rule === "secure" || r.rule === "import")) return null;
+  const bundled = await bundle(files, page);
   if (!bundled.ok || !bundled.code || bundled.code.length > LIMITS.bundleBytes) return null;
   return { bundle: bundled.code, bundleHash: createHash("sha256").update(bundled.code).digest("hex") };
 }

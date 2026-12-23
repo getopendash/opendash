@@ -209,7 +209,9 @@ export function dashboardOutline(definition: AttachedDashboard["definition"]): s
   if (!definition) return "Nothing is built in it yet.";
   const lines: string[] = [];
   // An App's screens are its code, not pages: the outline is its data; its files are one dashboard_open away.
-  lines.push("An App: its screens are its own code (/App.tsx and its components); read them with dashboard_open.");
+  lines.push(
+    "An App: its screens are its own code (/index.html with its styles and scripts, or /App.tsx in an older one); read them with dashboard_open.",
+  );
   const own = Object.keys(definition.datasets ?? {});
   if (own.length) lines.push(`Its own datasets (SQL it reads): ${own.join(", ")}.`);
   const filters = Object.entries(definition.filters ?? {});

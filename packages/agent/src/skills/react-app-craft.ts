@@ -3,16 +3,16 @@ import { RUNTIME_DTS } from "@opendash/apps/kit-reference";
 import type { BuiltinSkill } from "./index";
 
 /**
- * How to write an App's code well: its files, responsive layout by the room it has, every
+ * For the Apps already written in React (new ones are web pages: page-craft). How to write its code well: its files, responsive layout by the room it has, every
  * state, accessibility, and the runtime's API exactly as the check types it. Responsiveness is the code's craft, taught
  * here, never a rule a kit imposes. The API used call by call is a reference file, the same one the tests build.
  */
 export const reactAppCraft: BuiltinSkill = {
   name: "react-app-craft",
   title: "React App craft",
-  version: 7,
+  version: 8,
   description:
-    "Writing or changing an App's code: its files, responsive layout, states, accessibility, and the @opendash/app API",
+    "Changing an App already written in React (it has an /App.tsx): its files, responsive layout, states, accessibility, and the @opendash/app API",
   body: `## Files
 
 - \`/App.tsx\`: the page (its default export); small.
@@ -25,7 +25,7 @@ Imports: your own files (\`./components/Queue\`), \`react\`, and \`@opendash/app
 ## Styling
 
 The look is yours. Tailwind is compiled from the classes you use (its own colours and arbitrary values like \`bg-[#0b3d2e]\` too), and \`/styles.css\` holds the rest: your variables, your classes, gradients, shapes, motion.
-- **Fonts:** nothing loads from outside, so a web font never arrives. Name a stack of fonts computers already have, ending in \`serif\`, \`sans-serif\` or \`monospace\`.
+- **Fonts:** Geist and Geist Mono are there. No other web font arrives: name a stack of fonts computers already have, ending in \`serif\`, \`sans-serif\` or \`monospace\`.
 - **The kit's pieces in your colours:** \`Chart\`, \`DataGrid\`, \`Value\` and the controls draw with CSS variables, and so does the page. Set the ones you want in \`/styles.css\`:
 \`\`\`css
 :root:root, :root[data-theme]:root { --background: …; --surface: …; --foreground: …; --muted: …; --border: …; --accent: …; --accent-foreground: …; --chart-1: …; --chart-2: …; }

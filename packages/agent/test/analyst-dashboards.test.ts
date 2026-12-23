@@ -982,6 +982,62 @@ describe("the analyst builds dashboards", () => {
     expect(still?.files["/App.tsx"]).toContain("const n: number = 1;");
   });
 
+  it("writes an App as a web page: its HTML, styles and script checked together, what's wrong said by file and line", async () => {
+    const thread = (await ask("A signups App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Signups" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    const page = {
+      "/index.html":
+        '<!doctype html>\n<link rel="stylesheet" href="styles.css">\n<h1>Signups</h1>\n<p id="count"></p>\n<script src="app.js"></script>\n',
+      "/styles.css": "body { margin: 0; font-family: Geist, sans-serif; }",
+      "/app.js":
+        'opendash.query("q_counts", (q) => {\n  if (q.status === "ok") document.querySelector("#count").innerHTML = q.show(0, "accounts");\n});\n',
+    };
+    let made = "";
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      async (prompt) => {
+        made = /"dashboard_id":"([^"]+)"/.exec(lastResult(prompt))?.[1] ?? "";
+        return step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base: baseIn(prompt),
+            definition: { ...definition(), title: "Signups" },
+            files: page,
+          }),
+        );
+      },
+      // A query the manifest doesn't have: only that word is sent again.
+      async () =>
+        step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base: baseIn(prompts[1] as Prompt),
+            edits: [{ file: "/app.js", old: '"q_counts"', new: '"q_count"' }],
+          }),
+        ),
+      async () => step(call("dashboard_open", { dashboard_id: made, path: "/app.js" })),
+      answered("Signups is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    expect(lastResult(prompts[2])).toMatch(/\/app\.js.*There's no query q_counts in the manifest/);
+    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    expect(lastResult(prompts[4])).toContain("q_count");
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
+    expect(after?.files["/index.html"]).toBe(page["/index.html"]);
+    expect(after?.work).toBeNull();
+    // It's drawn: its page has a bundle, and the person can publish it.
+    const view = await s.tenant((tx) => dashboards.getDashboard(tx, actor, made));
+    expect(view?.draft?.bundleHash).toMatch(/^[0-9a-f]{64}$/);
+    const published = await s.tenant((tx) =>
+      dashboards.publishDraft(tx, actor, made, { revision: view?.draft?.revision ?? "" }),
+    );
+    expect(published.version).toBe(1);
+  });
+
   it("isn't given the tools or the skill in a conversation about anything else", async () => {
     const q = await ask("Which countries do we sell in?");
     const { model, prompts, tools } = scripted([

@@ -12,6 +12,8 @@ const SHARED_DTS = `declare module "@opendash/app-runtime" {
   export interface Ids {}
   /** Each query's row (made from its definition): a column it doesn't have is a compile error, and each has its type. */
   export interface Columns {}
+  /** The queries that declare work. */
+  export interface Works {}
   /**
    * A number in a row. Compare it, sort by it, add it up and put it in JSX as it is; where the data has none it is
    * null, which counts as 0 and draws nothing. It has no methods, since null has none: write it with \`format\`.
@@ -34,6 +36,8 @@ const SHARED_DTS = `declare module "@opendash/app-runtime" {
    * newer answer loads or after it failed, the last one is kept (stale), with why it failed and \`retry\` to ask again.
    */
   export type NamedResult = Result & {
+    /** Which query it answers. */
+    readonly query?: string;
     previous?: Result; asked: Record<string, string | string[]>; stale?: boolean; failed?: string; retry?: () => void;
   };
   export type Format = "money" | "money-compact" | "number" | "percent" | "date" | "text";
@@ -50,7 +54,7 @@ export const APP_DTS = `/**
  */
 declare module "@opendash/app" {
   import type { JSX } from "react";
-  import type { QueryId, FilterId, NamedResult, Result, Traced, Format, Derived, Assumption, Cell, Columns, RowNumber } from "@opendash/app-runtime";
+  import type { QueryId, FilterId, NamedResult, Result, Traced, Format, Derived, Assumption, Cell, Columns, RowNumber, Works } from "@opendash/app-runtime";
   export type { QueryId, FilterId, NamedResult, Traced, Format, Derived, Assumption, Cell, RowNumber };
   /**
    * A row of a query: a number column is a RowNumber; a text column is string | null; a date column is its ISO text or
@@ -60,7 +64,8 @@ declare module "@opendash/app" {
   /** A query's columns, by name. */
   export type ColumnOf<Q extends QueryId> = keyof Row<Q> & string;
   /** A query's answer, its rows and cells named by its own columns. */
-  export type QueryResult<Q extends QueryId> = Omit<NamedResult, "rows" | "cell" | "col" | "previous"> & Named<Q> & {
+  export type QueryResult<Q extends QueryId> = Omit<NamedResult, "rows" | "cell" | "col" | "previous" | "query"> & Named<Q> & {
+    readonly query: Q;
     /** The period before, for a query that compares: the same columns. */
     previous?: Omit<Result, "rows" | "cell" | "col"> & Named<Q>;
   };
@@ -88,7 +93,7 @@ declare module "@opendash/app" {
    * onClick={() => work.set(row.id, { ownerId: work.me, status: "Taking it" })}. Only in the handler of something the
    * person pressed (or after an awaited set in it), never on a timer. Two queries on one dataset share the work, so a list and a record's page agree.
    */
-  export function useWork(q: { status: string; rows: readonly object[] }): {
+  export function useWork<Q extends QueryId>(q: { readonly query: Q; status: string; rows: readonly object[] } & (Q extends keyof Works ? unknown : { 'this query declares no "work" in the manifest: add it, or pass the query that does': never })): {
     status: "loading" | "ok" | "error"; error: string | null;
     /** False for someone who only reads: show the work, not the buttons. */
     canWork: boolean;
@@ -190,7 +195,66 @@ export function idsDts(d: Definition, catalogs: Record<string, Catalog> = {}): s
     "  interface Columns {",
     ...Object.entries(d.queries).map(([id, q]) => `    ${JSON.stringify(id)}: { ${row(q)} };`),
     "  }",
+    // The queries whose records a team can work on: useWork takes only these.
+    "  interface Works {",
+    ...Object.entries(d.queries).flatMap(([id, q]) => (q.work ? [`    ${JSON.stringify(id)}: true;`] : [])),
+    "  }",
     "}",
     "",
   ].join("\n");
 }
+
+/** What a free page's script works with, as the page-craft skill shows it. page.eval.ts holds it to the frame's own. */
+export const PAGE_DTS = `/** There already, on every page: nothing to import. */
+declare const opendash: {
+  /**
+   * A named query's answer. \`tell\` is called with it at once (status "loading"), when it's in, and each time it
+   * changes: a filter moved, another page asked for, the team's work saved. \`ask\` is what the query declares.
+   */
+  query(id: string, tell: (q: Answer) => void, ask?: Ask): { ask(next: Ask): void; stop(): void };
+  /** One of the manifest's filters: every query it narrows answers again. */
+  filter(id: string): { readonly value: string | string[] | undefined; set(value: string | string[]): void };
+  /** The key of the record shown, kept in the page's address so a link opens it. Set it, or null for none. */
+  record: string | number | null;
+  /** Called when a filter or the record shown changes (the browser's Back too). */
+  onChange(fn: () => void): () => void;
+  /** Markup from a template: \`el.innerHTML = opendash.html\\\`<li>\\\${row.name}</li>\\\`\`. A value in it is always text; arrays and other html\`\` go in as markup; null and false draw nothing. */
+  html(parts: TemplateStringsArray, ...values: unknown[]): Markup;
+  /** A value as text: 1234 → "1,234", money → "$1,234", percent takes a fraction, date → "Oct 7, 2026". */
+  format(value: unknown, as?: Format): string;
+  /** A chart of your own on an element of the page, from any ECharts option (option.series, xAxis, …). Again to change it. */
+  chart(on: HTMLElement, option: object): unknown;
+  /** One of OpenDash's finished pieces on an element, which is the piece's from then on (never write into it):
+   *  DataGrid { query }, Chart { query, type, x, y }, Filters {}, Filter { id }, Summary { id }, Source { query }. */
+  draw(on: Element, piece: "DataGrid" | "Chart" | "Filters" | "Filter" | "Summary" | "Source", props?: object): { remove(): void };
+};
+type Format = "number" | "money" | "money-compact" | "percent" | "date" | "text";
+interface Ask { page?: number; pageSize?: number; sort?: string; search?: string; where?: [column: string, op: string, value?: unknown][]; record?: string | number }
+interface Answer {
+  status: "loading" | "ok" | "error"; error?: string; retry?(): void;
+  /** Its rows, by the query's own columns: numbers are numbers, a date is ISO text, a yes/no is true or false. */
+  rows: Record<string, any>[];
+  /** Every row there is, when this is one page of them. */
+  total: number;
+  /** A newer answer is loading and this is the last one. When that failed, why. */
+  stale?: boolean; failed?: string;
+  /** The period before, for a query that compares. */
+  previous?: { rows: Record<string, any>[] };
+  /** The record it's the answer for, for a query declared with "record". */
+  record?: string;
+  /** A figure as markup: pressing it opens the rows behind it. For a query of measures, every figure it gives. */
+  show(row: number, column: string, as?: Format): Markup;
+  /** The team's work on its rows, for a query that declares "work". Kept in OpenDash, the same for everyone. */
+  work?: {
+    status: "loading" | "ok" | "error"; error: string | null;
+    /** Whether this person may change it, their id, the people a record can go to, the statuses declared. */
+    canWork: boolean; me: string | null; people: { id: string; name: string }[]; statuses: string[];
+    of(key: string | number): { ownerId: string | null; owner: string | null; status: string | null; followUp: string | null; note: string | null };
+    /** Saves a change, only from something the person pressed or typed. True once it's kept. */
+    set(key: string | number, change: { ownerId?: string | null; status?: string | null; followUp?: string | null; note?: string | null }): Promise<boolean>;
+    saving(key: string | number): boolean;
+    /** The query's declared actions, and one asked for: the person confirms it on OpenDash's own dialog. */
+    actions: { id: string; label: string }[]; act(key: string | number, action: string): void;
+  };
+}
+`;

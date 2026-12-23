@@ -244,6 +244,9 @@ describe("OpenDash's own skills", () => {
         call("read", { path: "/skills/opendash/validate-data/SKILL.md" }),
         call("read", { path: "/skills/opendash/react-app-craft/example.md" }),
         call("read", { path: "/skills/opendash/build-an-app/services.md" }),
+        call("read", { path: "/skills/opendash/page-craft/SKILL.md" }),
+        call("read", { path: "/skills/opendash/page-craft/example.md" }),
+        call("read", { path: "/skills/opendash/page-craft/example-scripts.md" }),
       ),
       step(
         call("answer", {
@@ -259,9 +262,10 @@ describe("OpenDash's own skills", () => {
     expect(JSON.stringify(prompts[0])).not.toContain("frontend-design");
     expect(JSON.stringify(prompts[0])).not.toContain("explore-data");
     expect(JSON.stringify(prompts[0])).not.toContain("react-app-craft");
-    const [ours, design, parts, analyze, explore, validate, example, services] = results(prompts.at(-1) ?? []).map(
-      (r) => r.value,
-    );
+    expect(JSON.stringify(prompts[0])).not.toContain("page-craft");
+    const [ours, design, parts, analyze, explore, validate, example, services, page, renewals, scripts] = results(
+      prompts.at(-1) ?? [],
+    ).map((r) => r.value);
     expect(ours?.entries).toContain("frontend-design/");
     expect(ours?.entries).toContain("react-app-craft/");
     expect(design?.content).toContain('source="opendash"');
@@ -276,6 +280,14 @@ describe("OpenDash's own skills", () => {
     // build-an-app's own reference, at the path the skill names (it read nothing there before).
     expect(services?.error).toBeUndefined();
     expect(String(services?.content ?? "").length).toBeGreaterThan(200);
+    // How a page is written, and one whole, to its last line.
+    expect(page?.content).toContain("declare const opendash");
+    expect(page?.content).toContain("/skills/opendash/page-craft/example.md");
+    expect(renewals?.content).toContain("One idea for colour");
+    expect(renewals?.content).toContain("prefers-reduced-motion");
+    expect(scripts?.content).toContain("A square for each seat");
+    // Each in one read: a page cut off half-way teaches half a page.
+    for (const file of [page, renewals, scripts]) expect(file).not.toHaveProperty("more");
   });
 });
 

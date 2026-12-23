@@ -81,7 +81,7 @@ const stylesheet = async (id: string, base: string) => {
 export function candidatesOf(files: Record<string, string>): string[] {
   const content = Object.entries(files).flatMap(([name, text]) => {
     const extension = name.split(".").pop() ?? "";
-    return ["tsx", "ts", "css"].includes(extension) ? [{ content: text, extension }] : [];
+    return ["tsx", "ts", "css", "html", "js"].includes(extension) ? [{ content: text, extension }] : [];
   });
   return new Scanner({}).scanFiles(content);
 }

@@ -5,11 +5,14 @@
 // App's code exists.
 import { lockdown } from "./lockdown";
 
-declare const __OD_CSS__: string;
+declare const __OD_GROUND__: string;
+declare const __OD_PIECES__: string;
+const ground = new CSSStyleSheet();
+ground.replaceSync(__OD_GROUND__);
 {
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(__OD_CSS__);
-  document.adoptedStyleSheets = [sheet];
+  const pieces = new CSSStyleSheet();
+  pieces.replaceSync(__OD_PIECES__);
+  document.adoptedStyleSheets = [ground, pieces];
 }
 lockdown();
 
@@ -42,6 +45,7 @@ import {
   useWork,
 } from "./dashboard";
 import { Fragment as DevFragment, jsxDEV } from "./jsx-dev";
+import { registerPage } from "./page";
 import { BLOCKED_EVENTS, createPicker } from "./pick";
 import { picture } from "./picture";
 import { probe, speedFindings } from "./probe";
@@ -185,6 +189,11 @@ const appRuntime = {
   // it was written. Bundles built before keep `jsxRuntime`.
   jsxDevRuntime: { jsxDEV, Fragment: DevFragment },
   registerApp,
+  // A free page: its ground goes under its own CSS (Tailwind's lowest layer), so a plain `body { … }` of its own holds.
+  registerPage: (...page: Parameters<typeof registerPage>) => {
+    ground.replaceSync(`@layer theme{${__OD_GROUND__}}`);
+    registerPage(...page);
+  },
   appFailed,
   useQuery,
   useFilter,

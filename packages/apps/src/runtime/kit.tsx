@@ -951,3 +951,38 @@ export function Table({
     </div>
   );
 }
+
+const own = new WeakMap<HTMLElement, echarts.ECharts>();
+/**
+ * A chart of a free page's own, from any ECharts option: the page's colours and typeface unless it says others, drawn
+ * again when it's called again on the same element, resized with it, gone when the element is.
+ */
+export function chartOn(el: HTMLElement, option: object): echarts.ECharts {
+  let chart = own.get(el);
+  if (!chart || chart.isDisposed()) {
+    if (!el.clientHeight) el.style.height = "240px";
+    const made = echarts.init(el, undefined, { renderer: "canvas" });
+    chart = made;
+    own.set(el, made);
+    const box = new ResizeObserver(() => {
+      if (made.isDisposed()) box.disconnect();
+      else if (el.isConnected) made.resize();
+      else {
+        made.dispose();
+        box.disconnect();
+      }
+    });
+    box.observe(el);
+  }
+  const theme = readTheme();
+  chart.setOption(
+    {
+      color: theme.series,
+      textStyle: { color: theme.muted, fontFamily: getComputedStyle(el).fontFamily },
+      ...(matchMedia("(prefers-reduced-motion: reduce)").matches ? { animation: false } : {}),
+      ...option,
+    },
+    true,
+  );
+  return chart;
+}

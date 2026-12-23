@@ -19,6 +19,32 @@ const nodeTypeOf = (getDescriptor(Node.prototype, "nodeType") as PropertyDescrip
 const localNameOf = (getDescriptor(Element.prototype, "localName") as PropertyDescriptor).get as () => string;
 const elementQuery = Element.prototype.querySelector;
 const fragmentQuery = DocumentFragment.prototype.querySelector;
+const trim = String.prototype.trim;
+const HTML = "http://www.w3.org/1999/xhtml";
+const SVG = "http://www.w3.org/2000/svg";
+const getter = (proto: object, name: string) => (getDescriptor(proto, name) as PropertyDescriptor).get as () => unknown;
+const setter = (proto: object, name: string) =>
+  (getDescriptor(proto, name) as PropertyDescriptor).set as (v: unknown) => void;
+const namespaceOf = getter(Element.prototype, "namespaceURI");
+const firstChildOf = getter(Node.prototype, "firstChild");
+const nextSiblingOf = getter(Node.prototype, "nextSibling");
+const parentElementOf = getter(Node.prototype, "parentElement");
+const contentOf = getter(HTMLTemplateElement.prototype, "content");
+const setInner = setter(Element.prototype, "innerHTML");
+const setText = setter(Node.prototype, "textContent");
+const makeFragment = Document.prototype.createDocumentFragment;
+const appendChild = Node.prototype.appendChild;
+const removeChild = Node.prototype.removeChild;
+const attributeNames = Element.prototype.getAttributeNames;
+const getAttribute = Element.prototype.getAttribute;
+const removeAttribute = Element.prototype.removeAttribute;
+const elementReplace = Element.prototype.replaceChildren;
+const fragmentReplace = DocumentFragment.prototype.replaceChildren;
+const replaceWith = Element.prototype.replaceWith;
+const putBefore = Element.prototype.before;
+const putAfter = Element.prototype.after;
+const putFirst = Element.prototype.prepend;
+const putLast = Element.prototype.append;
 
 const refuse = (what: string) => () => {
   throw new DOMEx(`${what} isn't available to Apps`, "SecurityError");
@@ -134,25 +160,107 @@ export function lockdown(): void {
     },
   });
 
-  // Every way to turn a string into DOM. Clearing with "" is how libraries empty a node; anything else is refused.
-  for (const [proto, prop] of [
-    [Element.prototype, "innerHTML"],
-    [Element.prototype, "outerHTML"],
-    [ShadowRoot.prototype, "innerHTML"],
-  ] as const) {
-    const d = getDescriptor(proto, prop);
+  // A string turned into DOM: a free page's script writes its markup this way. It's read in a template first, whose
+  // document runs and loads nothing; what an App never renders is taken out there, node by node; and the nodes that
+  // are left go in as nodes, never read as text again.
+  const clean = (markup: unknown, context: Element | null): DocumentFragment => {
+    const text = Str(markup); // converted once: the same string is read and put in
+    const holder = apply(create, document, ["template"]) as HTMLTemplateElement;
+    const content = () => apply(contentOf, holder, []) as DocumentFragment;
+    // Shapes written into a drawing are read as a drawing's.
+    if (context && apply(namespaceOf, context, []) === SVG) {
+      apply(setInner, holder, [`<svg>${text}</svg>`]);
+      const drawing = apply(firstChildOf, content(), []) as Element | null;
+      if (!drawing) return content();
+      sweep(content());
+      const out = apply(makeFragment, document, []) as DocumentFragment;
+      for (let n = apply(firstChildOf, drawing, []); n; n = apply(firstChildOf, drawing, []))
+        apply(appendChild, out, [n]);
+      return out;
+    }
+    apply(setInner, holder, [text]);
+    sweep(content());
+    return content();
+  };
+  const loads = new Set(["src", "srcset", "poster", "background", "data", "srcdoc", "action", "formaction", "ping"]);
+  const goes = new Set(["href", "xlink:href"]);
+  const sweep = (parent: Node): void => {
+    let n = apply(firstChildOf, parent, []) as Node | null;
+    while (n) {
+      const next = apply(nextSiblingOf, n, []) as Node | null;
+      const type = apply(nodeTypeOf, n, []) as number;
+      if (type === 1) {
+        const el = n as Element;
+        const name = apply(toLower, apply(localNameOf, el, []) as string, []) as string;
+        const space = apply(namespaceOf, el, []);
+        // A stylesheet in a string is as often a customer's words as the page's: the page has /styles.css.
+        if ((space !== HTML && space !== SVG) || name === "style" || isBlocked(name)) {
+          apply(removeChild, parent, [el]);
+        } else {
+          const names = apply(attributeNames, el, []) as string[];
+          for (let i = 0; i < names.length; i += 1) {
+            const key = names[i] as string;
+            const k = apply(toLower, key, []) as string;
+            const value = apply(trim, apply(getAttribute, el, [key]) as string, []) as string;
+            const bad =
+              apply(strSlice, k, [0, 2]) === "on" ||
+              (apply(setHas, goes, [k]) && apply(strSlice, value, [0, 1]) !== "#") ||
+              (apply(setHas, loads, [k]) && apply(toLower, apply(strSlice, value, [0, 5]), []) !== "data:");
+            if (bad) apply(removeAttribute, el, [key]);
+          }
+          if (name === "template" && space === HTML) sweep(apply(contentOf, el, []) as DocumentFragment);
+          sweep(el);
+        }
+      } else if (type !== 3) apply(removeChild, parent, [n]);
+      n = next;
+    }
+  };
+  /** Elements that hold text alone: what's put in one is its text. */
+  const textOnly = new Set(["style", "textarea", "title"]);
+  const fill = (target: Element | ShadowRoot, v: unknown): void => {
+    const isElement = (apply(nodeTypeOf, target, []) as number) === 1;
+    const name = isElement ? (apply(toLower, apply(localNameOf, target, []) as string, []) as string) : "";
+    if (apply(setHas, textOnly, [name])) return void apply(setText, target, [Str(v)]);
+    const into = name === "template" ? (apply(contentOf, target, []) as DocumentFragment) : target;
+    const nodes = clean(v, isElement ? (target as Element) : null);
+    apply((apply(nodeTypeOf, into, []) as number) === 1 ? elementReplace : fragmentReplace, into, [nodes]);
+  };
+  for (const proto of [Element.prototype, ShadowRoot.prototype]) {
+    const d = getDescriptor(proto, "innerHTML");
     if (d)
-      defineProperty(proto, prop, {
+      defineProperty(proto, "innerHTML", {
         configurable: false,
         get: d.get,
-        set(this: Element, v: unknown) {
-          if (v === "" && d.set) return apply(d.set, this, [""]);
-          refuse(prop)();
+        set(this: Element | ShadowRoot, v: unknown) {
+          fill(this, v === null ? "" : v);
         },
       });
   }
+  const outer = getDescriptor(Element.prototype, "outerHTML");
+  if (outer)
+    defineProperty(Element.prototype, "outerHTML", {
+      configurable: false,
+      get: outer.get,
+      set(this: Element, v: unknown) {
+        apply(replaceWith, this, [clean(v, apply(parentElementOf, this, []) as Element | null)]);
+      },
+    });
+  defineProperty(Element.prototype, "insertAdjacentHTML", {
+    configurable: false,
+    writable: false,
+    value: function (this: Element, where: unknown, v: unknown) {
+      const at = apply(toLower, Str(where), []) as string;
+      const inside = at === "afterbegin" || at === "beforeend";
+      const nodes = clean(v, inside ? this : (apply(parentElementOf, this, []) as Element | null));
+      if (at === "beforebegin") apply(putBefore, this, [nodes]);
+      else if (at === "afterend") apply(putAfter, this, [nodes]);
+      else if (at === "afterbegin") apply(putFirst, this, [nodes]);
+      else if (at === "beforeend") apply(putLast, this, [nodes]);
+      else throw new DOMEx(`insertAdjacentHTML takes beforebegin, afterbegin, beforeend or afterend`, "SyntaxError");
+    },
+  });
+  // The other ways stay refused.
   for (const [proto, prop] of [
-    [Element.prototype, "insertAdjacentHTML"],
     [Element.prototype, "setHTMLUnsafe"],
     [ShadowRoot.prototype, "setHTMLUnsafe"],
     [Range.prototype, "createContextualFragment"],

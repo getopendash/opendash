@@ -11,7 +11,7 @@
  */
 import { checkDefinition, Definition, isServiceDataset, type Problem } from "@opendash/apps/dashboard";
 import { revisionOf } from "@opendash/apps/dashboard/revision";
-import { oversize } from "@opendash/apps/limits";
+import { hasPage, oversize } from "@opendash/apps/limits";
 import { type Catalog, MAX_PICTURE } from "@opendash/apps/protocol";
 import { RUNTIME_HASH } from "@opendash/apps/runtime-bundle";
 import { isUuid, sql, type TenantTx, uuidv7 } from "@opendash/db";
@@ -606,10 +606,10 @@ export async function publishDraft(
   }
   // An App is its code: a draft saved before its page (the manifest first is a step of a build) is kept as a draft,
   // never published, since a version without a bundle would leave everyone who opens it waiting on nothing.
-  if (!Object.hasOwn(draft.parts ?? {}, "/App.tsx") || !draft.bundle || !draft.bundle_hash) {
+  if (!hasPage(draft.parts) || !draft.bundle || !draft.bundle_hash) {
     throw new DashboardProblem(
       "invalid",
-      "It has no page yet: its /App.tsx isn't written or doesn't build. Publish once its page is saved.",
+      "It has no page yet: its page isn't written or doesn't build. Publish once its page is saved.",
     );
   }
   const version = d.current_version + 1;
@@ -1171,7 +1171,7 @@ export async function restoreVersion(
   });
   if (!saved.ok) return saved;
   // Publishing refuses a version with no page; said here as what it is (rolled back with the rest).
-  if (!old.bundle || !old.bundle_hash || !Object.hasOwn(old.parts ?? {}, "/App.tsx")) {
+  if (!old.bundle || !old.bundle_hash || !hasPage(old.parts)) {
     throw new DashboardProblem(
       "invalid",
       `Version ${input.version} has no page to restore: it was saved before its code.`,

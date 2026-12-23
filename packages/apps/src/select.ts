@@ -33,7 +33,7 @@ export function parseSourceMark(mark: unknown): SourceMark | null {
   if (!/^\d{1,6}$/.test(lineText) || !/^\d{1,6}$/.test(columnText)) return null;
   const line = Number(lineText);
   if (line < 1) return null;
-  if (!file.startsWith("/") || !/\.(tsx|ts)$/.test(file)) return null;
+  if (!file.startsWith("/") || !/\.(tsx|ts|js|html)$/.test(file)) return null;
   const names = file.slice(1).split("/");
   if (names.length > 3 || !names.every((n) => /^[\w.-]{1,72}$/.test(n) && !n.startsWith("."))) return null;
   return { file, line, column: Number(columnText) };
@@ -44,7 +44,7 @@ export const selectedText = (text: unknown): string =>
   typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, SELECTED_TEXT_MAX) : "";
 
 /** A file's name without its folders or extension: what a chip calls the piece when nothing better is known. */
-export const fileStem = (file: string) => (file.split("/").at(-1) ?? file).replace(/\.(tsx|ts)$/, "");
+export const fileStem = (file: string) => (file.split("/").at(-1) ?? file).replace(/\.(tsx|ts|js|html)$/, "");
 
 /**
  * A selection's chip, in the person's words: "‘#4656 urgent’ in Queue", what the piece shows and where. The file and

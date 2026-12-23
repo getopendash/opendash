@@ -11,6 +11,7 @@ import { exploreData } from "./claude/explore-data";
 import { frontendDesign } from "./claude/frontend-design";
 import { validateData } from "./claude/validate-data";
 import { investigateAChange } from "./investigate-a-change";
+import { pageCraft } from "./page-craft";
 import { reactAppCraft } from "./react-app-craft";
 
 export interface BuiltinSkill {
@@ -38,6 +39,7 @@ export const BUILTIN_SKILLS: BuiltinSkill[] = [investigateAChange];
  */
 export const REFERENCE_SKILLS: BuiltinSkill[] = [
   buildAnApp,
+  pageCraft,
   reactAppCraft,
   analyze,
   exploreData,

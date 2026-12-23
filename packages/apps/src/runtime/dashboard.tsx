@@ -118,7 +118,7 @@ interface Store {
 }
 
 const StoreContext = createContext<Store | null>(null);
-const useStore = () => {
+export const useStore = () => {
   const s = useContext(StoreContext);
   if (!s) throw new Error("An App's hooks work inside its page.");
   return s;
@@ -188,6 +188,8 @@ export function useNamedQuery(
   const entry = useSyncExternalStore(store.client.subscribe, () => (waiting ? undefined : store.client.get(ask)));
   useHold(store.client, waiting || !q ? null : ask);
   const last = useRef<NamedResult | null>(null);
+  // One answer is one object for as long as it stands, so a piece redraws for a new answer and for nothing else.
+  const made = useRef<{ result: Result; previous: Result | undefined; asked: string; shown: NamedResult } | null>(null);
   if (!q) return { ...empty("error", `There's no query ${queryId}.`), asked: filters };
   if (waiting) return { ...empty("ok"), query: queryId, asked: filters, record, noRecord: true };
   // The last answer stays while the next loads, only for the same query and record: never one's under another's head.
@@ -195,6 +197,12 @@ export function useNamedQuery(
   const retry = () => store.client.retry(ask);
   if (entry?.result.status === "ok") {
     const result = entry.result;
+    const under = JSON.stringify([queryId, filters, record]);
+    const same = made.current;
+    if (same && same.result === result && same.previous === entry.previous && same.asked === under) {
+      last.current = same.shown;
+      return same.shown;
+    }
     const shown: NamedResult = {
       ...result,
       query: queryId,
@@ -204,6 +212,7 @@ export function useNamedQuery(
       asked: filters,
       record,
     };
+    made.current = { result, previous: entry.previous, asked: under, shown };
     last.current = shown;
     return shown;
   }
@@ -2054,6 +2063,20 @@ function datasetsOf(of: Traced): { dataset: string; query?: string }[] {
   return [];
 }
 
+/** What pressing a figure of this query opens (the rows behind it), or nothing for one that has none. */
+export function useOpenFigure(queryId: string): (of: Traced | null | undefined) => (() => void) | undefined {
+  const open = useOpen(queryId);
+  return (of) => {
+    const target = of?.kind === "cell" ? of.source.open : undefined;
+    if (!open || !target || of?.kind !== "cell") return undefined;
+    const label = [
+      human(of.source.column),
+      ...Object.values(target.group).map((v) => (v === null ? "(none)" : String(v))),
+    ].join(", ");
+    return () => open(target.group, label, target.asked, target.pin);
+  };
+}
+
 /**
  * A figure from the data (an App's primitive): the kit's Value, saying where it comes from on hover, so a stat an App
  * draws itself is traced to its source like a chart. Found by the dataset its cells were read from.
@@ -2063,22 +2086,8 @@ function datasetsOf(of: Traced): { dataset: string; query?: string }[] {
 export function TracedValue(props: Parameters<typeof Value>[0]) {
   const { definition, reads } = useStore();
   const of = props.of;
-  const target = of?.kind === "cell" ? of.source.open : undefined;
-  const open = useOpen(target?.query ?? "");
-  const onOpen =
-    props.onOpen ??
-    (open && target && of?.kind === "cell"
-      ? () =>
-          open(
-            target.group,
-            [
-              human(of.source.column),
-              ...Object.values(target.group).map((v) => (v === null ? "(none)" : String(v))),
-            ].join(", "),
-            target.asked,
-            target.pin,
-          )
-      : undefined);
+  const opens = useOpenFigure(of?.kind === "cell" ? (of.source.open?.query ?? "") : "");
+  const onOpen = props.onOpen ?? opens(of);
   const from = of
     ? [
         ...new Set(

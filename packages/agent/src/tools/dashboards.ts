@@ -304,7 +304,7 @@ export function setPaths(
 export const dashboardSave = defineTool({
   name: "dashboard_save",
   description:
-    "Saves the draft of a dashboard: makes it on the first call (leave out dashboard_id; its title from the definition), then changes this conversation's dashboard (its dashboard_id, and the base your last dashboard_open or dashboard_save of it gave). Pass the whole definition when it changes (or leave it out to keep the draft's), and the App's files to write or remove (null): /App.tsx, its components and helpers. The definition and the code are checked together; nothing is saved until both pass, and what failed comes back by path, or file and line, to fix in the next call. The person watches the draft beside the conversation; only they see it, until they publish it from its page.",
+    "Saves the draft of a dashboard: makes it on the first call (leave out dashboard_id; its title from the definition), then changes this conversation's dashboard (its dashboard_id, and the base your last dashboard_open or dashboard_save of it gave). Pass the whole definition when it changes (or leave it out to keep the draft's), and the App's files to write or remove (null): /index.html, /styles.css, /app.js and what it imports (an App already in React keeps its /App.tsx and components). The definition and the code are checked together; nothing is saved until both pass, and what failed comes back by path, or file and line, to fix in the next call. The person watches the draft beside the conversation; only they see it, until they publish it from its page.",
   effect: "internal",
   time: "slow",
   schema: z.object({
@@ -317,7 +317,7 @@ export const dashboardSave = defineTool({
     files: z
       .record(z.string().max(80), z.string().max(PART_LIMITS.fileChars).nullable())
       .optional()
-      .describe('Files to write, or null to remove: {"/components/Queue.tsx": "…"}'),
+      .describe('Files to write, or null to remove: {"/index.html": "…", "/styles.css": "…", "/app.js": "…"}'),
     set: z
       .array(z.object({ path: z.string().max(200), value: z.unknown() }))
       .max(30)
@@ -537,7 +537,7 @@ export const dashboardSave = defineTool({
           dashboard_id: saved.id,
           base: saved.base,
           saved: "draft",
-          next: "The person sees the draft beside the conversation. Go on with what's left (a component, a fix); before you answer, call app_check and fix what it finds, and read each file once against react-app-craft and validate-data. When it's what was asked for, answer in two or three lines: what's there and what it's for, and that it's a draft they publish from its page when it looks right. No figures: the App shows them.",
+          next: "The person sees the draft beside the conversation. Go on with what's left (a part of the page, a fix); before you answer, call app_check and fix what it finds, and read each file once against page-craft and validate-data. When it's what was asked for, answer in two or three lines: what's there and what it's for, and that it's a draft they publish from its page when it looks right. No figures: the App shows them.",
         },
         summary: {
           dashboardId: saved.id,
@@ -712,7 +712,7 @@ export const dashboardStart = defineTool({
             })),
             ...(plan.notes?.length ? { notes: plan.notes } : {}),
           },
-          next: "It's listed now, empty until its first save. Write it with dashboard_save on this dashboard_id and base: first the manifest (version 2: its queries and filters) with /App.tsx, then its components, a few files a save, in the design you planned; then app_check.",
+          next: "It's listed now, empty until its first save. Write it with dashboard_save on this dashboard_id and base: first the manifest (version 2: its queries and filters) with /index.html, /styles.css and a first /app.js, then the rest, a few files a save, in the design you planned; then app_check.",
         },
         summary: { dashboardId: started.id, title: plan.title, started: started.made, pages: plan.pages.length },
       };
@@ -730,7 +730,7 @@ export const dashboardOpen = defineTool({
   effect: "read",
   schema: z.object({
     dashboard_id: DashboardId,
-    path: z.string().max(80).optional().describe("A file to read: /components/Queue.tsx"),
+    path: z.string().max(80).optional().describe("A file to read: /app.js"),
   }),
   async execute(input, ctx) {
     const actor = actorOf(ctx);
@@ -815,7 +815,7 @@ export const appCheck = defineTool({
       return {
         value: {
           measured: false,
-          note: "No one has the App open to measure it yet. Read your files against react-app-craft's responsive rules instead, and say in the answer that its layout wasn't checked at every width.",
+          note: "No one has the App open to measure it yet. Read your files against page-craft's small screens instead, and say in the answer that its layout wasn't checked at every width.",
         },
         summary: { dashboardId: copy.id, measured: 0 },
       };
@@ -885,7 +885,7 @@ export function renderVerdict(check: dashboards.RenderCheck) {
     ...(notes.length ? { note: notes.join(" ") } : {}),
     next:
       (found
-        ? "Fix each finding (react-app-craft says how), save, and call app_check again."
+        ? "Fix each finding (page-craft says how), save, and call app_check again."
         : unsettled.length
           ? "Not clean yet: some widths were measured before their answers came in. Call app_check again."
           : "Clean at every width measured.") + (speed.length ? faster : ""),

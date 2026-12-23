@@ -40,6 +40,7 @@ export const manifest: Definition = {
       page: 250,
       work: { statuses: ["Taking it", "Done"] },
     },
+    q_late: { source, filters: {}, select: ["id", "late", "priority"], key: "id" },
     q_waiting: { source, filters: {}, measures: { waiting: ["count"] } },
     q_week: { source, filters: {}, measures: { tickets: ["count"] }, by: ["opened:week"] },
   },
@@ -59,6 +60,7 @@ export const catalogs: Record<string, Catalog> = {
         opened: { kind: "date" },
         waiting_days: { kind: "number" },
         paid: { kind: "number" },
+        late: { kind: "text" },
       },
     },
     refunds: { title: "Refunds", key: "id", columns: { id: { kind: "number" }, subject: { kind: "text" } } },
@@ -89,6 +91,15 @@ export function answer(ask: { query: string; record?: string | number }): Omit<W
   const q = ask.query;
   if (q === "q_waiting") {
     return { ...at, columns: [{ name: "waiting", kind: "number", values: [412] }], rowCount: 1, total: 1 };
+  }
+  // A yes/no column, as the wire carries it.
+  if (q === "q_late") {
+    const columns = [
+      { name: "id", kind: "number" as const, values: [1, 2, 3] },
+      { name: "late", kind: "text" as const, values: ["true", "false", null] },
+      { name: "priority", kind: "text" as const, values: ["high", "true", "low"] },
+    ];
+    return { ...at, key: "id", columns, rowCount: 3, total: 3 };
   }
   if (q === "q_week") {
     const weeks = Array.from({ length: 10 }, (_, i) =>

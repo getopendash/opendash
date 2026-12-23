@@ -60,3 +60,25 @@ for (const type of PRESSES) {
   );
 }
 export const pressedNow = (): boolean => handling;
+// A timer already due can run before the one above ends the press (a page's own changed a record that way, one press in
+// five). The press's handler and what it awaits are done by the time any timer runs: so each ends the press first.
+for (const name of ["setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback"] as const) {
+  const real = window[name] as ((fn: unknown, ...rest: unknown[]) => number) | undefined;
+  if (!real) continue;
+  Object.defineProperty(window, name, {
+    configurable: false,
+    writable: false,
+    value: (fn: unknown, ...rest: unknown[]) =>
+      // Not a function is a string to run, which the page's policy refuses anyway.
+      real.call(
+        window,
+        typeof fn === "function"
+          ? (...args: unknown[]) => {
+              handling = false;
+              fn.apply(window, args);
+            }
+          : fn,
+        ...rest,
+      ),
+  });
+}

@@ -1,0 +1,247 @@
+{
+  "version": 2,
+  "title": "Renewals",
+  "datasets": {
+    "t_renewals": {
+      "connection": "<connection>",
+      "title": "Yearly customers and their next renewal",
+      "key": "account_id",
+      "sql": "@renewals.sql",
+      "columns": [
+        {
+          "name": "account_id",
+          "type": "number"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "industry",
+          "type": "string"
+        },
+        {
+          "name": "country",
+          "type": "string"
+        },
+        {
+          "name": "employee_band",
+          "type": "string"
+        },
+        {
+          "name": "customer_since",
+          "type": "time"
+        },
+        {
+          "name": "plan",
+          "type": "string"
+        },
+        {
+          "name": "per_seat",
+          "type": "boolean"
+        },
+        {
+          "name": "seats",
+          "type": "number"
+        },
+        {
+          "name": "yearly",
+          "type": "number"
+        },
+        {
+          "name": "discount_pct",
+          "type": "number"
+        },
+        {
+          "name": "renews_on",
+          "type": "time"
+        },
+        {
+          "name": "days_left",
+          "type": "number"
+        },
+        {
+          "name": "people",
+          "type": "number"
+        },
+        {
+          "name": "seen_30",
+          "type": "number"
+        },
+        {
+          "name": "last_seen",
+          "type": "time"
+        },
+        {
+          "name": "quiet_days",
+          "type": "number"
+        },
+        {
+          "name": "tickets",
+          "type": "number"
+        },
+        {
+          "name": "open_tickets",
+          "type": "number"
+        },
+        {
+          "name": "oldest_open_days",
+          "type": "number"
+        },
+        {
+          "name": "rating",
+          "type": "number"
+        },
+        {
+          "name": "ratings",
+          "type": "number"
+        },
+        {
+          "name": "failed_payments",
+          "type": "number"
+        },
+        {
+          "name": "unpaid_invoices",
+          "type": "number"
+        },
+        {
+          "name": "today",
+          "type": "time"
+        }
+      ]
+    },
+    "t_story": {
+      "connection": "<connection>",
+      "title": "What happened with each customer",
+      "key": "id",
+      "sql": "@story.sql",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "account_id",
+          "type": "number"
+        },
+        {
+          "name": "kind",
+          "type": "string"
+        },
+        {
+          "name": "at",
+          "type": "time"
+        },
+        {
+          "name": "until",
+          "type": "time"
+        },
+        {
+          "name": "label",
+          "type": "string"
+        },
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "detail",
+          "type": "string"
+        },
+        {
+          "name": "rating",
+          "type": "number"
+        },
+        {
+          "name": "amount",
+          "type": "number"
+        }
+      ]
+    }
+  },
+  "filters": {},
+  "queries": {
+    "q_renewals": {
+      "source": {
+        "connection": "<connection>",
+        "dataset": "t_renewals"
+      },
+      "filters": {},
+      "select": [
+        "account_id",
+        "name",
+        "industry",
+        "country",
+        "employee_band",
+        "customer_since",
+        "plan",
+        "per_seat",
+        "seats",
+        "yearly",
+        "discount_pct",
+        "renews_on",
+        "days_left",
+        "people",
+        "seen_30",
+        "last_seen",
+        "quiet_days",
+        "tickets",
+        "open_tickets",
+        "oldest_open_days",
+        "rating",
+        "ratings",
+        "failed_payments",
+        "unpaid_invoices",
+        "today"
+      ],
+      "key": "account_id",
+      "sort": ["renews_on"],
+      "rows": {
+        "all": true
+      },
+      "work": {
+        "statuses": ["Talking", "Offer sent", "Renewed", "Leaving"]
+      }
+    },
+    "q_soon": {
+      "source": {
+        "connection": "<connection>",
+        "dataset": "t_renewals"
+      },
+      "filters": {},
+      "measures": {
+        "worth": ["sum", "yearly"],
+        "customers": ["count"]
+      },
+      "where": [["days_left", "<=", 90]],
+      "drill": "q_soon_rows"
+    },
+    "q_soon_rows": {
+      "source": {
+        "connection": "<connection>",
+        "dataset": "t_renewals"
+      },
+      "filters": {},
+      "select": ["account_id", "name", "plan", "yearly", "renews_on", "people", "seen_30"],
+      "where": [["days_left", "<=", 90]],
+      "sort": ["renews_on"],
+      "rows": {
+        "pageSizes": [50]
+      }
+    },
+    "q_story": {
+      "source": {
+        "connection": "<connection>",
+        "dataset": "t_story"
+      },
+      "filters": {},
+      "record": "account_id",
+      "select": ["id", "account_id", "kind", "at", "until", "label", "state", "detail", "rating", "amount"],
+      "sort": ["at"],
+      "rows": {
+        "all": true
+      }
+    }
+  },
+  "description": "One customer at a time before their yearly renewal: how much of what they pay for is used, what to do before they decide, and who's on it."
+}
