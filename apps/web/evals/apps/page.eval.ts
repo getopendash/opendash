@@ -3,7 +3,7 @@ import { PAGE_DTS } from "@opendash/apps/kit-reference";
 import { FRAME_METHODS, HOST_METHODS, PICTURE_PREFIX } from "@opendash/apps/protocol";
 import { expect, test } from "@playwright/test";
 import { openApp } from "./desk";
-import { manifest } from "./tickets";
+import { answer, manifest } from "./tickets";
 
 // biome-ignore-start lint/plugin: an App's own colours, which is what these check
 /** The App's colours, as a browser gives them back. */
@@ -330,15 +330,19 @@ $("high").addEventListener("click", () => priority.set(["high"]));`,
   }) => {
     const row = (gap: string) =>
       `<table style="border-collapse: collapse"><tr><td style="padding: 0; width: 200px; text-align: right">$1,000</td><td style="padding: 0 0 0 ${gap}">Nov 2, 2026</td></tr></table>`;
+    // Names cut off with "…", by the cell or by what's in it: the next column stands clear of them.
+    const long = "A name far longer than the column it stands in, whatever the width";
+    const ellipsis = "overflow: hidden; text-overflow: ellipsis; white-space: nowrap";
+    const cut = `<table style="table-layout: fixed; width: 400px"><tr><td style="${ellipsis}; width: 120px; padding: 0 16px 0 0"><span style="display: block; ${ellipsis}">${long}</span></td><td>Nov 2, 2026</td></tr></table><div role="table"><div role="row" style="display: flex; gap: 16px"><div style="${ellipsis}; width: 120px">${long}</div><div>Nov 2, 2026</div></div></div>`;
     const desk = await openApp(page, {
       ...PAGE,
       "/index.html": PAGE["/index.html"].replace(
         "<script",
-        `<div role="tablist"><button role="tab">Renewals <b>12</b></button><button role="tab">Apart</button></div><section id="screen"></section><script`,
+        `<div role="tablist"><button role="tab">Renewals <b>12</b></button><button role="tab">Apart</button><button role="tab">Cut</button></div><section id="screen"></section><script`,
       ),
       "/app.js": `${PAGE["/app.js"]}
 let pressed = 0;
-const screens = { Renewals: '${row("0")}', Apart: '${row("20px")}' };
+const screens = { Renewals: '${row("0")}', Apart: '${row("20px")}', Cut: '${cut}' };
 for (const tab of document.querySelectorAll("[role=tab]"))
   tab.addEventListener("click", () => {
     pressed += 1;
@@ -354,6 +358,7 @@ for (const tab of document.querySelectorAll("[role=tab]"))
     expect(await said(["renewals"])).toContain("run together");
     await expect(desk.frame.locator("#screen")).toHaveAttribute("data-pressed", "1");
     expect(await said(["Apart"])).not.toContain("run together");
+    expect(await said(["Cut"])).not.toContain("run together");
     // A label in its bar is a drawing; two labels over each other can't be read.
     const drawn = (x: number) =>
       desk.frame.evaluate((x) => {
@@ -366,6 +371,22 @@ for (const tab of document.querySelectorAll("[role=tab]"))
     expect(await said()).toContain("“Paid” and <text> “Late” overlap");
     expect(await said(["Nowhere"])).toContain('No button or tab on the page says "Nowhere"');
   });
+
+  for (const width of [1280, 390])
+    test(`the kit's table with long names isn't said to run together at ${width}px`, async ({ page }) => {
+      const long =
+        "A very long subject that never fits the column it stands in, however wide the page is made. ".repeat(3);
+      const desk = await openApp(page, PAGE, {
+        width,
+        answers: (ask) => {
+          const a = answer(ask);
+          const columns = a.columns.map((c) => (c.name === "subject" ? { ...c, values: c.values.map(() => long) } : c));
+          return { ...a, columns } as typeof a;
+        },
+      });
+      await expect(desk.frame.locator("#grid [data-od-cell]").first()).toBeVisible();
+      expect((await desk.probe()).findings.map((f) => f.message).join("\n")).not.toContain("run together");
+    });
 
   test("the page's object is what its reference says", async ({ page }) => {
     const desk = await openApp(page, PAGE);

@@ -77,10 +77,19 @@ export function buttonSaying(root: Element, words: string): HTMLElement | null {
 const COLUMN_GAP = 6;
 /** Words of neighbouring columns with no room between them, once a table: a column to the right beside one to the left. */
 function runTogether(root: Element, at: string): ProbeFinding[] {
+  // Where a cell's words are seen: no further than the box that cuts them off (a long name behind its "…" ends there).
   const words = (cell: Element) => {
     const range = document.createRange();
     range.selectNodeContents(cell);
-    return range.getBoundingClientRect();
+    const all = range.getBoundingClientRect();
+    let [left, right] = [all.left, all.right];
+    for (let el: Element | null = cell; el; el = el.children.length === 1 ? el.firstElementChild : null) {
+      if (getComputedStyle(el).overflowX === "visible") continue;
+      const box = el.getBoundingClientRect();
+      left = Math.max(left, box.left);
+      right = Math.min(right, box.right);
+    }
+    return new DOMRect(left, all.top, Math.max(0, right - left), all.height);
   };
   const said = (cell: Element) => (cell.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30);
   const out: ProbeFinding[] = [];
