@@ -24,6 +24,7 @@ import { MAX_ATTACHED } from "@/components/ask/attach-picker";
 import { usePanelIfAny } from "@/components/panel/panel-context";
 import { api } from "@/lib/api";
 import { pickedSelection, selectionGate } from "@/lib/app-selection";
+import { copyable, pressedIn } from "@/lib/copying";
 import { type FrameCall, readOnly } from "@/lib/frame-calls";
 import { clearSettled, markSettled, openCount, openMs } from "./app-settled";
 import { RowsList } from "./rows-list";
@@ -282,21 +283,20 @@ export function DashboardHost({
           return;
         }
         if (call.name === DASHBOARD_TOOLS.copy) {
-          const text = call.arguments?.text;
-          if (typeof text !== "string" || !text || text.length > MAX_COPY) {
+          const given = call.arguments?.text;
+          const { text, said: words } = copyable(typeof given === "string" && given.length <= MAX_COPY ? given : "");
+          if (!text) {
             post({ jsonrpc: "2.0", id: m.id, error: { message: "There's no text to copy." } });
             return;
           }
-          const line = text.replace(/\s+/g, " ").trim();
-          const words = `“${line.length > 70 ? `${line.slice(0, 70)}…` : line}”`;
           const copy = async () => {
             await navigator.clipboard.writeText(text);
             toast.success(`Copied ${words}`);
             post({ jsonrpc: "2.0", id: m.id, result: null });
           };
           try {
-            // A press in the frame counts on this page too; without one, the App's code asked by itself.
-            if (navigator.userActivation?.isActive === false) throw new Error("No press.");
+            // Without a press in the App itself, its code asked on its own.
+            if (!pressedIn(frame.current)) throw new Error("No press.");
             await copy();
           } catch {
             // Safari takes a press on this very page alone: then one here does it, with what's copied in sight.
