@@ -46,7 +46,8 @@ import {
 } from "./dashboard";
 import { finishPage } from "./finish";
 import { Fragment as DevFragment, jsxDEV } from "./jsx-dev";
-import { registerPage } from "./page";
+import { unopened } from "./opens";
+import { registerPage, shownNow } from "./page";
 import { BLOCKED_EVENTS, createPicker } from "./pick";
 import { picture } from "./picture";
 import { buttonSaying, type ProbeFinding, probe, speedFindings } from "./probe";
@@ -125,8 +126,14 @@ async function runProbe(press: string[] = []) {
   const revision = drawn ?? "";
   const root = document.getElementById("root");
   // What's wrong with how it looks at this width, then with how fast its numbers come (the same at every width).
+  const shown = shownNow();
   const findings = root
-    ? [...missing, ...probe(root, states, window.innerWidth), ...speedFindings(currentSpeed())]
+    ? [
+        ...missing,
+        ...probe(root, states, window.innerWidth),
+        ...(shown ? unopened(root, shown) : []),
+        ...speedFindings(currentSpeed()),
+      ]
     : [];
   const unsettled = Object.values(states).some((s) => s.state === "loading");
   const width = window.innerWidth;

@@ -283,6 +283,45 @@ describe("a page's queries", () => {
     expect(month?.result.total).toBe(await accountsBetween("2026-03-01", "2026-04-01", "US"));
   });
 
+  it("sort and search a number's rows over all of them, in the columns listed alone", async () => {
+    const landed = async (ask_: dashboards.DashboardRequest) => {
+      await ask(maya(), [ask_]);
+      await drain();
+      const [got] = (await ask(maya(), [ask_])) ?? [];
+      if (got?.status !== "ok") throw new Error(JSON.stringify(got));
+      return got;
+    };
+    const names = (a: Awaited<ReturnType<typeof landed>>) =>
+      a.result.columns.find((c) => c.name === "name")?.values as string[];
+    const drill = { drill: "q_count", filters: { f_country: ["US"] } };
+    const all = await landed({ id: "a", ...drill, sort: "-name" });
+    expect(all.searchable).toBe(true);
+    expect(names(all)).toEqual([...names(all)].sort().reverse());
+    const word = (names(all)[0] as string).split(" ")[0] as string;
+    const found = await landed({ id: "b", ...drill, search: word });
+    expect(found.result.total).toBeGreaterThan(0);
+    expect(found.result.total).toBeLessThan(all.result.total);
+    expect(names(found).every((n) => n.toLowerCase().includes(word.toLowerCase()))).toBe(true);
+    expect(await ask(maya(), [{ id: "c", ...drill, sort: "-industry" }])).toMatchObject([{ status: "failed" }]);
+    expect(await ask(maya(), [{ id: "d", ...drill, measure: "made_up" }])).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("count a key without handing it over beside rows that don't list it", async () => {
+    const catalog = await s.tenant((tx) => dashboards.dashboardCatalog(tx, s.orgId, s.connectionId));
+    if (!catalog) throw new Error("There's no catalog.");
+    const columns = (grant: object, select: string[]) =>
+      dashboards
+        .compileQuery(
+          { from: "accounts", select },
+          { datasets: { accounts: { columns: ["id", "country"], ...grant } } },
+          catalog,
+        )
+        .columns.map((c) => c.name);
+    expect(columns({}, ["country"])).toEqual(["country", "id"]);
+    expect(columns({ hideKey: true }, ["country"])).toEqual(["country"]);
+    expect(columns({ hideKey: true }, ["id", "country"])).toEqual(["id", "country"]);
+  });
+
   it("say a page past the last is past it, never that nothing matched", async () => {
     const far = { id: "a", query: "q_list", page: 4_000 };
     await ask(maya(), [far]);
@@ -1446,14 +1485,14 @@ describe("a dashboard's own datasets (reading anything)", () => {
     const counts = byCountry?.status === "ok" ? (byCountry.result.columns[1]?.values as number[]) : [];
     expect(counts.reduce((a, b) => a + b, 0)).toBe(await accountsBetween("1900-01-01", "2100-01-01"));
 
-    // A bar opens its rows: its group first, then every column the own dataset declares; the bar's country only.
+    // A bar opens its rows: its key first, then every column the own dataset declares; the bar's country only.
     const [rows] = await answered([{ id: "b", drill: "q_by_country", group: { country: "DE" } }]);
     expect(rows?.status === "ok" ? rows.result.columns.map((c) => c.name) : []).toEqual([
-      "country",
       "id",
+      "country",
       "created_at",
     ]);
-    expect(rows?.status === "ok" ? new Set(rows.result.columns[0]?.values) : null).toEqual(new Set(["DE"]));
+    expect(rows?.status === "ok" ? new Set(rows.result.columns[1]?.values) : null).toEqual(new Set(["DE"]));
 
     // Names are personal data (marked so above): the gateway refuses to return them, from an own dataset as anywhere.
     const [column] = await s.t.owner<{ id: string }[]>`

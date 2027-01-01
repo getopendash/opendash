@@ -30,4 +30,8 @@ describe("a call from a copy that only measures", () => {
       readOnly({ name: DASHBOARD_TOOLS.query, arguments: { revision, requests: [{ id: "a" }], retry: true } }),
     ).toEqual({ name: DASHBOARD_TOOLS.query, arguments: { revision, requests: [{ id: "a" }] } });
   });
+
+  it("never puts anything on the clipboard", () => {
+    expect(readOnly({ name: DASHBOARD_TOOLS.copy, arguments: { text: "x" } })).toBeNull();
+  });
 });

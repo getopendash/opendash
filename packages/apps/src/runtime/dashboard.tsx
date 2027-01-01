@@ -24,8 +24,10 @@ import {
 } from "react";
 import { groupsOf } from "../dashboard/contracts";
 import type { Definition, NamedQuery } from "../dashboard/definition";
+import { figureLabel } from "../dashboard/figure";
 import { PERIODS, type PeriodPreset } from "../dashboard/periods";
 import { safeRowLink } from "../dashboard/service";
+import { human, PERIOD_LABELS } from "../dashboard/words";
 import {
   countAlias,
   DASHBOARD_TOOLS,
@@ -43,7 +45,7 @@ import {
   type WorkState,
 } from "../protocol";
 import { asPressed, callTool, notify, pressedNow, pressNumber } from "./bridge";
-import { type ChartInput, drawChart, human, Palette } from "./charts";
+import { type ChartInput, drawChart, Palette, type Picked } from "./charts";
 import { DateRange, InlineLabels, ValuePicker } from "./controls";
 import {
   type Answer,
@@ -328,19 +330,31 @@ function useReport(id: string, result: NamedResult) {
  * Opens the rows behind a number of a query that declares its drill (nothing for one that doesn't), under the filters
  * the number was asked with: a kept answer opens its own rows, never the ones of filters still loading.
  */
+interface Pressed {
+  group: Record<string, string | number | null>;
+  label: string;
+  asked: Values;
+  /** A service's number: the read it was made from. */
+  pin?: string | undefined;
+  /** Which of the query's measures it is, the number, and as it's written on the page. */
+  measure?: string | undefined;
+  value?: number | string | null | undefined;
+  shown?: string | undefined;
+}
 function useOpen(queryId: string) {
   const store = useStore();
   const q = store.definition.queries[queryId];
   // Every number opens its rows: a declared drill, or the columns the dashboard shows of its dataset (the server's).
   return q?.drill || q?.measures
-    ? (group: Record<string, string | number | null>, label: string, asked: Values, pin?: string) => {
-        const note = rowsNote(q);
+    ? ({ group, label, asked, pin, measure, value, shown }: Pressed) => {
         const open: OpenRows = {
           drill: queryId,
           filters: asked,
           group,
           label,
-          ...(note ? { note } : {}),
+          ...(measure !== undefined ? { measure } : {}),
+          ...(value !== undefined ? { value } : {}),
+          ...(shown !== undefined ? { shown } : {}),
           // A service's number: its rows are read from the read it was made from.
           ...(pin ? { pin } : {}),
           ...scoped(store, queryId),
@@ -349,22 +363,6 @@ function useOpen(queryId: string) {
       }
     : null;
 }
-
-/**
- * What the rows behind a number are, when they aren't one row per thing it counts: a distinct count lists every row
- * (one may appear more than once), a named measure is worked out from them.
- */
-function rowsNote(q: Definition["queries"][string]): string | null {
-  const ms = Object.entries(q.measures ?? {});
-  const distinct = ms.find(([, m]) => m[0] === "count_distinct");
-  if (distinct)
-    return `It counts distinct ${String(distinct[1][1]).replace(/_/g, " ")}: one may appear in several rows.`;
-  const named = ms.find(([, m]) => m[0] === "measure" || m[0] === "metric");
-  if (named) return `${humanName(named[0])} is worked out from these rows, not one row each.`;
-  return null;
-}
-
-const humanName = human;
 
 /** Where a service's rows came from, and when: "From Jira · as of 10:42", and when it wasn't all of it. */
 function ServiceNote({ service, read }: { service: NonNullable<Result["service"]>; read: QueryRead | undefined }) {
@@ -600,8 +598,22 @@ function ChartSection({ s }: { s: ChartSpec }) {
               drawn={drawn}
               {...(open
                 ? {
-                    onPick: (picked: { group: Record<string, string | number | null>; label: string }) =>
-                      open(picked.group, picked.label, result.asked, result.service?.snapshot),
+                    onPick: ({ group, label, measure = s.y.length === 1 ? s.y[0] : undefined }: Picked) => {
+                      const at = result.rows.findIndex((r) =>
+                        Object.entries(group).every(([k, v]) => (r[k] ?? null) === v),
+                      );
+                      const value = measure && at >= 0 ? result.cell(at, measure).value : undefined;
+                      open({
+                        group,
+                        label,
+                        measure,
+                        asked: result.asked,
+                        pin: result.service?.snapshot,
+                        ...(value === undefined
+                          ? {}
+                          : { value, shown: format(value, (s.format ?? "number") as Format) }),
+                      });
+                    },
                   }
                 : {})}
             />
@@ -952,7 +964,11 @@ function SummarySourceLink({ query, title }: { query: string; title: string }) {
   const store = useStore();
   const open = useOpen(query);
   return open ? (
-    <button type="button" className="od-summary-source" onClick={() => open({}, title, store.filters)}>
+    <button
+      type="button"
+      className="od-summary-source"
+      onClick={() => open({ group: {}, label: title, asked: store.filters })}
+    >
       {title}
     </button>
   ) : (
@@ -1773,16 +1789,6 @@ function useWorkColumns(
 
 // ---- filters --------------------------------------------------------------------------------------------------------
 
-const PERIOD_LABELS: Record<(typeof PERIODS)[number], string> = {
-  this_month: "This month",
-  last_month: "Last month",
-  last_3_months: "Last 3 months",
-  last_6_months: "Last 6 months",
-  last_12_months: "Last 12 months",
-  this_year: "This year",
-  last_year: "Last year",
-};
-
 /** The option that stands for several values chosen at once. */
 const SEVERAL = "\u0000several";
 
@@ -1965,7 +1971,9 @@ type ChartProps = Omit<ChartSpec, "id"> & { id?: string };
  * rows behind them, its states. Its frame, title and layout are the App's own.
  */
 export function Chart(props: ChartProps) {
-  return <ChartSection s={{ ...props, id: props.id ?? `${props.query}:${props.type}` }} />;
+  // A page's plain script names one measure as a word, where types would have asked for a list.
+  const y = typeof props.y === "string" ? [props.y] : props.y;
+  return <ChartSection s={{ ...props, y, id: props.id ?? `${props.query}:${props.type}` }} />;
 }
 
 type GridProps = Omit<GridSpec, "id">;
@@ -2095,16 +2103,20 @@ function datasetsOf(of: Traced): { dataset: string; query?: string }[] {
 }
 
 /** What pressing a figure of this query opens (the rows behind it), or nothing for one that has none. */
-export function useOpenFigure(queryId: string): (of: Traced | null | undefined) => (() => void) | undefined {
+export function useOpenFigure(
+  queryId: string,
+): (of: Traced | null | undefined, as?: Format) => { label: string; go(): void } | undefined {
   const open = useOpen(queryId);
-  return (of) => {
+  const q = useStore().definition.queries[queryId];
+  return (of, as) => {
     const target = of?.kind === "cell" ? of.source.open : undefined;
-    if (!open || !target || of?.kind !== "cell") return undefined;
-    const label = [
-      human(of.source.column),
-      ...Object.values(target.group).map((v) => (v === null ? "(none)" : String(v))),
-    ].join(", ");
-    return () => open(target.group, label, target.asked, target.pin);
+    if (!open || !q || !target || of?.kind !== "cell") return undefined;
+    const { column } = of.source;
+    // A group's own value (the month over its column) opens the whole group.
+    const measure = q.measures && Object.hasOwn(q.measures, column) ? column : undefined;
+    const label = figureLabel(q, target.group, measure);
+    const number = measure ? { measure, value: of.value, shown: format(of.value, as) } : {};
+    return { label, go: () => open({ group: target.group, label, asked: target.asked, pin: target.pin, ...number }) };
   };
 }
 
@@ -2118,7 +2130,7 @@ export function TracedValue(props: Parameters<typeof Value>[0]) {
   const { definition, reads } = useStore();
   const of = props.of;
   const opens = useOpenFigure(of?.kind === "cell" ? (of.source.open?.query ?? "") : "");
-  const onOpen = props.onOpen ?? opens(of);
+  const onOpen = props.onOpen ?? opens(of, props.format)?.go;
   const from = of
     ? [
         ...new Set(

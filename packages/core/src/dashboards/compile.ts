@@ -310,7 +310,10 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
     throw new QueryRefused("Name the columns to read: `select`, at most 40.");
   }
   const chosen = [...new Set(select.map((s) => column(s, "The column")))];
-  const key = described.key && granted.has(described.key) ? described.key : undefined;
+  const key =
+    described.key && granted.has(described.key) && (!grant.hideKey || chosen.includes(described.key))
+      ? described.key
+      : undefined;
   if (key && !chosen.includes(key)) chosen.push(key);
   const sort = request.sort ?? [];
   if (!Array.isArray(sort) || sort.length > 4) throw new QueryRefused("`sort` is a list of at most 4 columns.");

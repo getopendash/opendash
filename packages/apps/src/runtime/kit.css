@@ -267,10 +267,13 @@ select {
 
 .od-value {
   all: unset;
-  cursor: pointer;
   border-radius: 3px;
 }
-.od-value:hover {
+button.od-value,
+[data-od-figure] {
+  cursor: pointer;
+}
+:is(button, [data-od-figure]).od-value:hover {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
@@ -574,7 +577,7 @@ select {
 .od-check {
   width: 15px;
   height: 15px;
-  border: 1px solid var(--field-border);
+  border: 1px solid color-mix(in srgb, var(--foreground) 60%, transparent);
   border-radius: 4px;
   display: inline-grid;
   place-items: center;
@@ -837,9 +840,13 @@ select {
   height: 12px;
   fill: currentColor;
 }
+.od-inview {
+  position: sticky;
+  left: 0;
+}
 .od-filter-panel {
-  border-bottom: 1px solid var(--separator);
-  background: var(--surface-secondary);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   padding: 10px 12px;
   display: grid;
   gap: 8px;

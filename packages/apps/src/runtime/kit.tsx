@@ -20,13 +20,15 @@ import {
   VisualMapContinuousComponent,
 } from "echarts/components";
 import * as echarts from "echarts/core";
+import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FRAME_METHODS, MAX_OFFSET } from "../protocol";
 import { notify } from "./bridge";
-import type { Drawn, Option, Theme } from "./charts";
+import type { Drawn, Option, Picked, Theme } from "./charts";
 import { InlineLabels } from "./controls";
 import type { Result } from "./data";
+import { byKeyboard, onPoint, type Point } from "./press";
 import { type Format, format } from "./values";
 
 echarts.use([
@@ -47,6 +49,8 @@ echarts.use([
   LegendComponent,
   TooltipComponent,
   VisualMapContinuousComponent,
+  // A chart full of names asks for this to drop the ones that would overlap; without it, it's ignored in silence.
+  LabelLayout,
   CanvasRenderer,
 ]);
 
@@ -145,6 +149,23 @@ export function readTheme(): Theme {
 
 export { useThemeKey };
 
+/**
+ * Fits a chart to its box. One still moving is brought to its end first: resized half-way, a treemap's tiles carry on
+ * to where they belonged before and end up over each other.
+ */
+function resizeTo(chart: echarts.ECharts, box: ResizeObserverEntry | undefined) {
+  const size = box?.contentRect;
+  // An observer speaks up once as it starts: nothing to fit, and the chart's entrance goes on.
+  if (size && Math.round(size.width) === chart.getWidth() && Math.round(size.height) === chart.getHeight()) return;
+  const moving: { stopAnimation(scope?: string, toEnd?: boolean): unknown }[] = [];
+  // Not what goes round for as long as it's shown, such as a chart's own "loading".
+  chart.getZr().storage.traverse((el) => {
+    if (el.animators.length && !el.animators.some((a) => a.getLoop())) moving.push(el);
+  });
+  for (const el of moving) el.stopAnimation(undefined, true);
+  chart.resize();
+}
+
 /** One ECharts canvas: drawn again whenever its option changes, resized with its box. */
 function Canvas({
   option,
@@ -167,7 +188,7 @@ function Canvas({
     const c = echarts.init(el.current, undefined, { renderer: "canvas" });
     chart.current = c;
     onReady(c);
-    const ro = new ResizeObserver(() => c.resize());
+    const ro = new ResizeObserver(([box]) => resizeTo(c, box));
     ro.observe(el.current);
     return () => {
       ro.disconnect();
@@ -180,10 +201,7 @@ function Canvas({
   }, [option]);
   useEffect(() => {
     const c = chart.current;
-    if (!c) return;
-    c.off("click");
-    if (onPick)
-      c.on("click", (p) => onPick((p as { seriesIndex: number }).seriesIndex, (p as { dataIndex: number }).dataIndex));
+    return c && onPick ? onPoint(c, (at) => onPick(at.series, at.index)) : undefined;
   }, [onPick]);
   return <div ref={el} className="od-canvas" style={{ height, ...(minWidth ? { minWidth } : {}) }} />;
 }
@@ -193,13 +211,7 @@ function Canvas({
  * with the arrow keys (left and right along a series, up and down between series or small charts, Enter opens the
  * rows behind one).
  */
-export function ChartView({
-  drawn,
-  onPick,
-}: {
-  drawn: Drawn;
-  onPick?: ((picked: { group: Record<string, string | number | null>; label: string }) => void) | undefined;
-}) {
+export function ChartView({ drawn, onPick }: { drawn: Drawn; onPick?: ((picked: Picked) => void) | undefined }) {
   // Each panel's chart by its key, so a filter that reorders the small charts still finds the right one.
   const charts = useRef(new Map<string, echarts.ECharts>());
   const chartOf = (panel: number) => charts.current.get(drawn.panels[panel]?.key ?? "");
@@ -370,6 +382,28 @@ function usePinned(columns: Column[]) {
     };
   }, [any]);
   return ref;
+}
+
+/** As wide as what's in view of a sideways-scrolling table, and staying there, however wide the columns are. */
+function InView({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const view = el?.closest<HTMLElement>(".od-tscroll");
+    if (!el || !view) return;
+    const place = () => {
+      el.style.width = `${view.clientWidth}px`;
+    };
+    place();
+    const seen = new ResizeObserver(place);
+    seen.observe(view);
+    return () => seen.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="od-inview">
+      {children}
+    </div>
+  );
 }
 
 const ROW = 34;
@@ -857,7 +891,7 @@ export function Table({
             {...(onSort ? { onSort } : {})}
             {...(filtering ? { filtering } : {})}
           />
-          {panel}
+          {panel ? <InView>{panel}</InView> : null}
           {result.status === "error" ? (
             <p className="od-error">Couldn't load: {result.error}</p>
           ) : result.status === "ok" && result.total === 0 ? (
@@ -953,20 +987,23 @@ export function Table({
 }
 
 const own = new WeakMap<HTMLElement, echarts.ECharts>();
+/** What a press on each of them does, until it's drawn again. */
+const pressed = new WeakMap<HTMLElement, () => void>();
 /**
  * A chart of a free page's own, from any ECharts option: the page's colours and typeface unless it says others, drawn
- * again when it's called again on the same element, resized with it, gone when the element is.
+ * again when it's called again on the same element, resized with it, gone when the element is. `press` hears which
+ * point was pressed.
  */
-export function chartOn(el: HTMLElement, option: object): echarts.ECharts {
+export function chartOn(el: HTMLElement, option: object, press?: (at: Point) => void): echarts.ECharts {
   let chart = own.get(el);
   if (!chart || chart.isDisposed()) {
     if (!el.clientHeight) el.style.height = "240px";
     const made = echarts.init(el, undefined, { renderer: "canvas" });
     chart = made;
     own.set(el, made);
-    const box = new ResizeObserver(() => {
+    const box = new ResizeObserver(([size]) => {
       if (made.isDisposed()) box.disconnect();
-      else if (el.isConnected) made.resize();
+      else if (el.isConnected) resizeTo(made, size);
       else {
         made.dispose();
         box.disconnect();
@@ -984,5 +1021,13 @@ export function chartOn(el: HTMLElement, option: object): echarts.ECharts {
     },
     true,
   );
+  pressed.get(el)?.();
+  pressed.delete(el);
+  if (press) {
+    const stops = [onPoint(chart, press), byKeyboard(el, chart, press)];
+    pressed.set(el, () => {
+      for (const stop of stops) stop();
+    });
+  }
   return chart;
 }

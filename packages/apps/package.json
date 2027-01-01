@@ -15,6 +15,7 @@
     "./kit-reference": "./src/check/types.ts",
     "./runtime-bundle": "./src/runtime.generated.ts",
     "./dashboard": "./src/dashboard/index.ts",
+    "./dashboard/figure": "./src/dashboard/figure.ts",
     "./dashboard/actions": "./src/dashboard/actions.ts",
     "./dashboard/revision": "./src/dashboard/revision.ts",
     "./dashboard/service": "./src/dashboard/service.ts",

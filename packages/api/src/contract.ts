@@ -653,6 +653,14 @@ const DashboardRequest = z.union([
     drill: z.string().regex(/^q_[a-z0-9_]{1,40}$/),
     group: z.record(z.string().max(80), z.union([z.string().max(200), z.number(), z.null()])).optional(),
     page: z.int().min(0).max(10_000).optional(),
+    /** Which of the query's measures was pressed, how its rows are listed, or what they come to. */
+    measure: z
+      .string()
+      .regex(/^[a-z_][a-z0-9_]{0,62}$/)
+      .optional(),
+    sort: z.string().max(64).optional(),
+    search: z.string().max(100).optional(),
+    total: z.literal(true).optional(),
     /** A service's number: the read it was made from. */
     pin: z.uuid().optional(),
   }),

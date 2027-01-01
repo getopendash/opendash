@@ -14,5 +14,6 @@ export interface FrameCall {
 export function readOnly(call: FrameCall): FrameCall | null {
   const { set, write: _w, again: _a, angle: _g, retry: _r, ...reads } = call.arguments ?? {};
   if (call.name === DASHBOARD_TOOLS.work && set !== undefined) return null;
+  if (call.name === DASHBOARD_TOOLS.copy) return null;
   return { ...call, arguments: reads };
 }

@@ -43,6 +43,7 @@ import { contextSearch, valueLookup } from "../../tools/knowledge";
 import { MCP_TOOLS } from "../../tools/mcp";
 import { metricQuery, sqlCheck, sqlQuery } from "../../tools/queries";
 import {
+  apartForPrompt,
   directoryForPrompt,
   loadSourceById,
   OTHER_SOURCES_MAX,
@@ -280,6 +281,7 @@ export const analyst = defineAgent({
       now: (deps.now ?? (() => new Date()))(),
       rowsShown: BUDGETS.agent.rowsToModel,
       ...(others.length ? { otherSources: directoryForPrompt(others), otherDialects } : {}),
+      apartSources: apartForPrompt(sources.apart),
     });
     // A conversation about a dashboard is given the dashboard tools, OpenDash's build-an-app skill and what a
     // dashboard on its source can read: when the question names one, or the conversation built one or was given them

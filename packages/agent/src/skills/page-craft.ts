@@ -26,7 +26,7 @@ const shown = (which: (file: string) => boolean) =>
 export const pageCraft: BuiltinSkill = {
   name: "page-craft",
   title: "Page craft",
-  version: 3,
+  version: 4,
   description:
     "Writing or changing an App's page: HTML, CSS and JavaScript, the opendash object its data comes through, light and dark, small screens",
   body: `An App is a web page. Write it the way you'd write one by hand: any layout, any look, your own type sizes, colours, drawings and motion. Nothing of OpenDash's is on it unless you put it there.
@@ -68,10 +68,11 @@ ${PAGE_DTS.trim()}
 Write the plain element and style how it looks closed: OpenDash does what the browser does badly, in your page's type, colours and corners. Don't build your own menu, calendar, tooltip or toast.
 
 - **A choice from a list** is a \`<select>\`. Its menu opens in your look, by mouse and by keyboard, with a search from nine choices on. \`data-note\` on an option is a second word beside it (the plan, how many they have); a first \`<option value="" hidden>Give to…</option>\` is what it says before anything is chosen.
-- **A day** is an \`<input type="date">\`: a month opens, held to its \`min\` and \`max\`.
+- **A day** is an \`<input type="date">\`: a month opens, held to its \`min\` and \`max\`. An empty one opens on today's month, or on the day in \`data-start="2026-10-07"\`: give it the data's last day when that is well before today.
 - **What a mark is**: every bar, dot, square and line that stands for a record or a number has \`data-hint="Maya Chen\\nJoined May 4, last seen Oct 2"\`, the name first, then the figures. It shows at once, and by keyboard on what takes the focus. Thin marks get a see-through shape over them, as tall as the drawing, with the hint on it. So does a button that is only an icon.
 - **One record beside the list** is a \`<dialog data-side>\` opened with \`showModal()\`: it slides in, holds the focus, and closes with Escape or a press beside it. Give it a button that closes it as well. A \`<dialog>\` without \`data-side\` stands in the middle.
 - **After a save** OpenDash says what was kept, with Undo, or why it wasn't, with Try again. Say the record's name as the third word: \`q.work.set(id, { status }, row.name)\`. Write no "Saved" of your own. The same for a list that couldn't change: it says why over the page.
+- **Copying** is \`navigator.clipboard.writeText(text)\` from a press, text only. OpenDash says what was copied; write no "Copied" of your own.
 - **A filter** the page asks with is \`q.ask({ where: [["month", "=", "2026-05"]] })\` on a query whose rows take conditions; \`where: []\` shows all again. What's chosen stays readable on the page, with a way back to all.
 - **Written again, kept in place**: when you write a part of the page again, the focus, half-typed words, an open menu and the scroll stay where the person had them. Give a field a \`name\`, and each row its record's key in \`data-id\`: that's how a half-written note goes with its own customer when the rows change places.
 
@@ -79,7 +80,15 @@ Four states that are not one: at rest, pointed at, the keyboard's focus, and cho
 
 ## Numbers
 
-Every number on the page comes from an answer: a row's own value, or one worked out from its rows in the script. Never type one in, not in the markup and not as an example; the save refuses money, percentages, decimals and separated thousands written in text. A total over many rows is a query of measures: draw it with \`q.show(0, "worth", "money")\` and pressing it opens the rows behind it.
+Every number on the page comes from an answer: a row's own value, or one worked out from its rows in the script. Never type one in, not in the markup and not as an example; the save refuses money, percentages, decimals and separated thousands written in text. A total over many rows is a query of measures.
+
+Every figure a query of measures gives opens the rows behind it, in a list OpenDash draws beside the page: sorted, searched, added up, with how it's counted. People press the number and the drawing alike, so give both:
+
+- In words, draw it: \`q.show(row, "paid", "money")\`.
+- A mark you drew (a bar, a dot, a slice, a square of a calendar, a cell, a whole row) takes it in its tag, beside its hint: \`<rect \${q.opens(row, "paid", "money")} data-hint="September\\n$424,581" …>\`. The see-through shape over a thin mark takes both. Put nothing else that is pressed inside it.
+- A chart takes it as its third argument: \`opendash.chart(el, option, (p) => q.opens(p.index, "paid", "money"))\`; with several series, \`(p) => q.opens(p.index, ["paid", "late"][p.series])\`. \`p.index\` is the point's place in the series' data, so give the row itself when you sorted it: \`q.opens(sorted[p.index], "paid")\`.
+
+Give the row, not its number, wherever you sorted or filtered. One you worked out yourself (a share, a difference) has no rows of its own: let the figures it's made of open theirs. Where pressing a mark already does something better here (opens that customer, narrows the list), keep that, and let its figure in words open the rows.
 
 ## More than one page
 
@@ -91,7 +100,7 @@ It's seen full width, in a smaller window (1000px), beside the analyst (600 to 8
 
 ## Before you save
 
-- Press everything once in your head: what does it ask, what changes, what if the answer fails? Then \`app_check\` presses one of each for you and says what failed, what did nothing and which drawing has no hint.
+- Press everything once in your head: what does it ask, what changes, what if the answer fails? Then \`app_check\` presses one of each for you and says what failed, what did nothing, which drawing has no hint and which figure opens nothing.
 - Real elements: buttons, headings, lists, a label on every input. Anything done with the pointer is done with the keyboard too. A colour that means something is also said in words.
 - Motion that helps the eye follow a change, off under \`prefers-reduced-motion\`.
 - Look at it as someone who opens it for the first time: what do they see first, and is it what they came for?

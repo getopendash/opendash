@@ -1,7 +1,8 @@
 /**
  * A page's `<input type="date">`, with a month under it in the page's own look. Typing a date works as it did; the
  * month opens with a press or Alt and the down arrow, takes the field's `min` and `max`, and sets the field as if the
- * person had typed it. On a touch screen the phone's own picker stays.
+ * person had typed it. An empty one opens on today's month, or on the day the page gives in `data-start` (data that
+ * ends before today). On a touch screen the phone's own picker stays.
  */
 import { beside, choose, closes, finger, layer, over, piece } from "./layer";
 
@@ -50,7 +51,8 @@ function openMonth(field: HTMLInputElement, into: boolean) {
   /** The day itself, or the nearest one that can be picked. */
   const nearest = (d: string) =>
     dated(field.min && d < field.min ? field.min : field.max && d > field.max ? field.max : d);
-  let at = nearest(field.value || today());
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(field.dataset.start ?? "") ? field.dataset.start : undefined;
+  let at = nearest(field.value || start || today());
   const stop = closes(l, field, (back) => close(back));
   const close = (back: boolean) => {
     if (over.open !== me) return;

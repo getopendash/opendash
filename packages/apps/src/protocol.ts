@@ -14,6 +14,8 @@ export interface DatasetGrant {
   columns: string[];
   /** Its text columns may be searched. */
   search?: boolean;
+  /** Its key may be counted and narrowed by, but isn't returned beside rows that don't list it. */
+  hideKey?: boolean;
 }
 
 export interface Grants {
@@ -240,7 +242,12 @@ export const DASHBOARD_TOOLS = {
   query: "dashboard.query",
   summary: "dashboard.summary",
   work: "dashboard.work",
+  /** A press asked for a text to be copied (`{ text }`): the frame has no clipboard, and the page says what it copied. */
+  copy: "dashboard.copy",
 } as const;
+
+/** The longest text an App may have copied. */
+export const MAX_COPY = 20_000;
 
 /** A worked-in list's records (`dashboard.work`): their owner, status, note and follow-up, and who may change them. */
 export interface WorkState {
@@ -337,10 +344,12 @@ export interface OpenRows {
   drill: string;
   filters: Record<string, string | string[]>;
   group: Record<string, string | number | null>;
-  /** What was pressed, for the panel's title: "MRR, September 2026". */
+  /** What was pressed, for the panel's title: "MRR, Sep 2026". */
   label: string;
-  /** What the rows are when they aren't one per thing counted: "It counts distinct users: one may appear in several rows." */
-  note?: string;
+  /** Which of the query's measures it is, the number itself, and as it's written on the page: "$424,581". */
+  measure?: string;
+  value?: number | string | null;
+  shown?: string;
   /** The record the number is drawn for. */
   record?: string | number;
   /** On a service: the read the number was made from (its rows are read from it). */

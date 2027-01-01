@@ -6,6 +6,7 @@
  * Nothing is saved by it: a press a script makes isn't a person's (`pressedNow`), and the copy's own page lets it read
  * only. Another screen of the App is tried when the analyst asks to see it.
  */
+import { triedToCopy } from "./finish/copy";
 import { triedToSave } from "./finish/saved";
 import type { ProbeFinding } from "./probe";
 
@@ -156,7 +157,7 @@ export async function tryOut(root: Element, states: () => States): Promise<Probe
     done.add(kindOf(next));
     const words = wordsOf(next);
     const before = failing();
-    const saves = triedToSave();
+    const asked = triedToSave() + triedToCopy();
     const opened = new Set(document.querySelectorAll("dialog[open]"));
     let all = false;
     const changed = await during(
@@ -182,7 +183,7 @@ export async function tryOut(root: Element, states: () => States): Promise<Probe
         });
       break;
     }
-    if (!failed.length && !changed && !unseen && triedToSave() === saves)
+    if (!failed.length && !changed && !unseen && triedToSave() + triedToCopy() === asked)
       out.push({ kind: "use", message: `Pressing “${words}” does nothing that can be seen.` });
     for (const d of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) if (!opened.has(d)) d.close();
   }

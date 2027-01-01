@@ -10,6 +10,7 @@ const CSS = `
 :host { pointer-events: none !important; }
 .hint { max-width: min(290px, calc(100vw - 16px)); padding: 7px 11px; border-radius: 8px; background: var(--od-ground); color: var(--od-ink); font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: 0; white-space: pre-line; overflow-wrap: anywhere; box-shadow: 0 6px 18px -6px rgb(0 0 0 / .4); animation: od-in .1s ease-out; }
 .name { display: block; font-weight: 620; }
+.does { display: block; margin-top: 3px; opacity: .72; }
 `;
 /** A mark longer than this is followed along: its middle may be far from the pointer. */
 const LONG = 120;
@@ -84,6 +85,8 @@ function show(target: EventTarget | null, keyboard = false) {
   const [name, ...rest] = words.split("\n");
   if (rest.length) box.append(piece("span", "name", name), rest.join("\n"));
   else box.textContent = words;
+  // A mark that stands for a figure is pressed like one: nothing else about a bar says so.
+  if (found.hint && el.closest("[data-od-figure]")) box.append(piece("span", "does", "Press to see its rows"));
   let back = () => {};
   if (!found.hint) {
     if (title) title.remove();

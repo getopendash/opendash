@@ -222,8 +222,9 @@ declare const opendash: {
   html(parts: TemplateStringsArray, ...values: unknown[]): Markup;
   /** A value as text: 1234 → "1,234", money → "$1,234", percent takes a fraction, date → "Oct 7, 2026". */
   format(value: unknown, as?: Format): string;
-  /** A chart of your own on an element of the page, from any ECharts option (option.series, xAxis, …). Again to change it. */
-  chart(on: HTMLElement, option: object): unknown;
+  /** A chart of your own on an element of the page, from any ECharts option (option.series, xAxis, …). Again to change it.
+   *  \`opens\` says which figure a pressed point is: \`(p) => q.opens(p.index, "paid")\`, p.series when it has several. */
+  chart(on: HTMLElement, option: object, opens?: (p: { series: number; index: number; name: string }) => Markup | null | undefined): unknown;
   /** One of OpenDash's finished pieces on an element, which is the piece's from then on (never write into it):
    *  DataGrid { query }, Chart { query, type, x, y }, Filters {}, Filter { id }, Summary { id }, Source { query }. */
   draw(on: Element, piece: "DataGrid" | "Chart" | "Filters" | "Filter" | "Summary" | "Source", props?: object): { remove(): void };
@@ -243,8 +244,11 @@ interface Answer {
   previous?: { rows: Record<string, any>[] };
   /** The record it's the answer for, for a query declared with "record". */
   record?: string;
-  /** A figure as markup: pressing it opens the rows behind it. For a query of measures, every figure it gives. */
-  show(row: number, column: string, as?: Format): Markup;
+  /** A figure as markup: pressing it opens the rows behind it. For a query of measures, every figure it gives.
+   *  \`row\` is the row itself (sorted and filtered as you like), or its place in \`rows\`. */
+  show(row: number | object, column: string, as?: Format): Markup;
+  /** The same for what you draw: goes into the tag of a bar, a dot, a slice, a cell. \`<rect \${q.opens(r, "paid", "money")} data-hint="…" …>\` */
+  opens(row: number | object, column: string, as?: Format): Markup;
   /** The team's work on its rows, for a query that declares "work". Kept in OpenDash, the same for everyone. */
   work?: {
     status: "loading" | "ok" | "error"; error: string | null;

@@ -23,6 +23,7 @@ import {
 } from "../dashboard/contracts";
 import type { NamedQuery } from "../dashboard/definition";
 import type { Range } from "../dashboard/periods";
+import { dateLabel, groupLabel, human } from "../dashboard/words";
 import type { Grain } from "../protocol";
 import type { Result } from "./data";
 import { type Format, format } from "./values";
@@ -75,11 +76,13 @@ export interface Drawn {
   /** What it is in words, for a screen reader. */
   summary: string;
   /** The group a press on a point opens (its rows, through the query's drill); null for "Other" or a ghost. */
-  pick(
-    panel: number,
-    series: number,
-    index: number,
-  ): { group: Record<string, string | number | null>; label: string } | null;
+  pick(panel: number, series: number, index: number): Picked | null;
+}
+/** What a point stands for; which measure, when the chart draws several. */
+export interface Picked {
+  group: Record<string, string | number | null>;
+  label: string;
+  measure?: string;
 }
 
 export interface ChartInput {
@@ -231,33 +234,6 @@ export class Palette {
 
 // ---- small helpers -----------------------------------------------------------------------------------------------
 
-/** Words read as letters (MRR, not Mrr). */
-const ACRONYMS = new Set([
-  "mrr",
-  "arr",
-  "csat",
-  "nps",
-  "id",
-  "sla",
-  "ltv",
-  "cac",
-  "roi",
-  "kpi",
-  "url",
-  "api",
-  "gmv",
-  "aov",
-  "arpu",
-]);
-
-/** A column's name as a label: "seat_limit" → "Seat limit", "mrr" → "MRR". */
-export const human = (name: string) =>
-  name
-    .split("_")
-    .filter(Boolean)
-    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w))
-    .join(" ")
-    .replace(/^./, (c) => c.toUpperCase());
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = typeof v === "number" ? v : Number(v);
@@ -354,35 +330,10 @@ export function bucketsOf(period: Range, grain: Grain, cap = 1_000): string[] | 
   return Array.from({ length: n }, (_, i) => bucketAt(period.from, grain, i));
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** A bucket in words: short on an axis, whole in a tooltip or a table. */
-export function dateLabel(iso: string, grain: Grain | undefined): { axis: string; full: string } {
-  const y = iso.slice(0, 4);
-  const m = MONTHS[Number(iso.slice(5, 7)) - 1] ?? "";
-  const d = Number(iso.slice(8, 10));
-  switch (grain) {
-    case "year":
-      return { axis: y, full: y };
-    case "quarter":
-      return {
-        axis: `Q${Math.floor((Number(iso.slice(5, 7)) - 1) / 3) + 1} ${y}`,
-        full: `Q${Math.floor((Number(iso.slice(5, 7)) - 1) / 3) + 1} ${y}`,
-      };
-    case "month":
-      return { axis: `${m} ${y}`, full: `${m} ${y}` };
-    case "week":
-      return { axis: `${m} ${d}`, full: `Week of ${m} ${d}, ${y}` };
-    default:
-      return { axis: `${m} ${d}`, full: `${m} ${d}, ${y}` };
-  }
-}
-
 // ---- groups and the axis a cartesian chart runs along ----------------------------------------------------------
 
 /** A group's identity: its type and value, so NULL, an empty text and the text "(none)" stay three groups. */
 const groupKey = (v: unknown) => (v === null || v === undefined ? "\u0000" : `${typeof v}:${String(v)}`);
-/** A group's value in words. */
-export const groupLabel = (v: unknown) => (v === null || v === undefined ? "(none)" : v === "" ? "(empty)" : String(v));
 
 /** Rows by a column's value, in the order they came. */
 function groupBy(rows: Record<string, unknown>[], col: string) {
@@ -593,6 +544,8 @@ function cartesian(i: ChartInput): Drawn {
     raws?: (string | number | null | undefined)[];
     /** The series' own group value, for a split. */
     raw?: string | number | null;
+    /** The measure it draws, when each series is one of its own. */
+    measure?: string;
   };
   let drawn: S[] = [];
   const groups = groupsOf(q);
@@ -714,7 +667,14 @@ function cartesian(i: ChartInput): Drawn {
     const slots = i.colors.assign(i.y);
     drawn = i.y.map((y, k) => {
       const a = along(rows, axis, x, y, zeroes(y));
-      return { name: human(y), data: a.values, raws: a.raws, color: t.series[slots[k] ?? 0] as string, kind: "main" };
+      return {
+        name: human(y),
+        data: a.values,
+        raws: a.raws,
+        color: t.series[slots[k] ?? 0] as string,
+        kind: "main",
+        measure: y,
+      };
     });
     if (!whole(r)) notes.push(cutNote(r));
   }
@@ -858,7 +818,11 @@ function cartesian(i: ChartInput): Drawn {
       // Only a place the series has a row for opens rows: never Other, the ghost, or a zero filled in.
       if (!s || raw === undefined) return null;
       const group = { [x]: raw, ...(i.series ? { [i.series]: s.raw ?? null } : {}) };
-      return { group, label: `${i.title ?? s.name}, ${axis.labels[index]?.full ?? ""}` };
+      return {
+        group,
+        label: `${i.title ?? s.name}, ${axis.labels[index]?.full ?? ""}`,
+        ...(s.measure ? { measure: s.measure } : {}),
+      };
     },
   };
 }

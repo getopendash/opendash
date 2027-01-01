@@ -22,6 +22,8 @@ export interface SourceRegistry {
   main: RunSource;
   /** The other sources it can read, by name. */
   others: OtherSource[];
+  /** The ones kept apart from it, by name: sample data beside real sources, or real sources beside sample data. */
+  apart: { names: string[]; sample: boolean };
   /** The source a tool call names (none: the main one), loaded once; null when it has none of that name. */
   pick(name?: string | null): Promise<RunSource | null>;
 }
@@ -46,10 +48,12 @@ export async function sourceRegistry(deps: AgentDeps, run: ClaimedRun): Promise<
     .filter((s) => s.id !== run.connectionId && s.sample === sample)
     .map((s) => ({ id: s.id, name: s.name, dialect: s.dialect }))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const apart = askable.filter((s) => s.id !== run.connectionId && s.sample !== sample).map((s) => s.name);
   const loaded = new Map<string, Promise<RunSource>>();
   return {
     main,
     others,
+    apart: { names: apart.sort((a, b) => a.localeCompare(b)), sample: !sample },
     async pick(name) {
       const wanted = name?.trim().toLowerCase();
       if (!wanted || wanted === main.name.toLowerCase()) return main;
@@ -69,16 +73,43 @@ export async function sourceRegistry(deps: AgentDeps, run: ClaimedRun): Promise<
 export const onlySource = (main: RunSource): SourceRegistry => ({
   main,
   others: [],
+  apart: { names: [], sample: false },
   pick: async (name) => (!name?.trim() || name.trim().toLowerCase() === main.name.toLowerCase() ? main : null),
 });
 
+/**
+ * That a source is there and why this conversation can't read it, so the person hears that and what to do, never that
+ * there's no such source.
+ */
+const whyApart = ({ sample }: SourceRegistry["apart"]) =>
+  sample
+    ? "sample data, kept apart from the organization's real sources"
+    : "real data, kept apart from the sample source this conversation is on";
+const whereToAsk = "To use it, the person starts a new question with that source chosen.";
+
 /** What a tool says when it's given a source the run can't read. */
-export const unknownSource = (name: string, sources: SourceRegistry) => ({
-  value: {
-    error: `There's no source called "${name}" here. Sources: ${[sources.main.name, ...sources.others.map((o) => o.name)].join(", ")}.`,
-  },
-  summary: { failed: true, message: `No source called ${name}` },
-});
+export const unknownSource = (name: string, sources: SourceRegistry) => {
+  const apart = sources.apart.names.find((n) => n.toLowerCase() === name.trim().toLowerCase());
+  return {
+    value: {
+      error: apart
+        ? `"${apart}" is connected, but this conversation can't read it: it's ${whyApart(sources.apart)}. ${whereToAsk}`
+        : `There's no source called "${name}" here. Sources: ${[sources.main.name, ...sources.others.map((o) => o.name)].join(", ")}.`,
+    },
+    summary: { failed: true, message: apart ? `${apart} is kept apart` : `No source called ${name}` },
+  };
+};
+
+/** How many of the sources kept apart the prompt names. */
+const APART_MAX = 8;
+
+/** The prompt's line on the sources kept apart, or empty: asked for one, the analyst says where it is. */
+export function apartForPrompt(apart: SourceRegistry["apart"]): string {
+  if (!apart.names.length) return "";
+  const named = apart.names.slice(0, APART_MAX).join(", ");
+  const more = apart.names.length > APART_MAX ? `, and ${apart.names.length - APART_MAX} more` : "";
+  return `Also connected, but not readable here: ${inert(named)}${more} (${whyApart(apart)}). Asked for one, say it's connected and why it can't be read here. ${whereToAsk}`;
+}
 
 /** How many other sources the prompt lists, and how long the list can be. */
 export const OTHER_SOURCES_MAX = 8;

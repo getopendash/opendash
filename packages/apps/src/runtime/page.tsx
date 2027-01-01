@@ -16,6 +16,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { groupsOf } from "../dashboard/contracts";
 import { unpressed } from "./bridge";
 import {
   AppFilter,
@@ -32,6 +33,8 @@ import {
 } from "./dashboard";
 import { saveAndSay, sayUnanswered } from "./finish/saved";
 import { chartOn } from "./kit";
+import type { Shown } from "./opens";
+import { type Point, pointsOf } from "./press";
 import { type Format, format } from "./values";
 
 interface FreePage {
@@ -49,7 +52,9 @@ type Work = Omit<ReturnType<typeof useWork>, "set" | "fresh"> & {
 /** An answer as a page's script gets it. */
 export type Answer = NamedResult & {
   /** A figure of the answer as markup: pressing it opens the rows behind it. */
-  show(row: number, column: string, as?: Format): Markup;
+  show(row: number | object, column: string, as?: Format): Markup;
+  /** The same for anything the page draws itself: what goes into the tag of a bar, a dot, a cell. */
+  opens(row: number | object, column: string, as?: Format): Mark;
   /** The team's work on its records, when the query declares it. */
   work?: Work;
 };
@@ -60,6 +65,15 @@ class Markup {
   constructor(private readonly text: string) {}
   toString() {
     return this.text;
+  }
+}
+/** What makes an element stand for a figure; `figure` says which, for a chart's point, which has no element. */
+class Mark extends Markup {
+  constructor(
+    text: string,
+    readonly figure: string | null,
+  ) {
+    super(text);
   }
 }
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -105,6 +119,24 @@ let store: ReturnType<typeof useStore> | null = null;
 const open = () => {
   if (!store) throw new Error("opendash is ready once the page is drawn: use it in the page's script.");
   return store;
+};
+
+/** The charts the page drew itself: what a press on each opens, and the numbers it draws. */
+const drawn = new Map<
+  HTMLElement,
+  { opens: ((at: Point) => Mark | null | undefined) | undefined; numbers: number[]; points(): Point[] }
+>();
+const numbersIn = (v: unknown, out: number[] = []): number[] => {
+  if (typeof v === "number" && out.length < 400) out.push(v);
+  // A point given by its place: the last is what it stands for, the ones before say where it is.
+  else if (Array.isArray(v) && v.length > 1 && v.length < 4 && v.every((x) => typeof x !== "object"))
+    numbersIn(v.at(-1), out);
+  else if (Array.isArray(v)) for (const x of v) numbersIn(x, out);
+  else if (v && typeof v === "object") {
+    const { data, value } = v as { data?: unknown; value?: unknown };
+    numbersIn(data ?? value, out);
+  }
+  return out;
 };
 
 const opendash = {
@@ -172,8 +204,16 @@ const opendash = {
       },
     };
   },
-  /** A chart of the page's own, from any ECharts option. Call it again on the same element to change it. */
-  chart: (on: HTMLElement, option: object) => chartOn(on, option),
+  /**
+   * A chart of the page's own, from any ECharts option. Call it again on the same element to change it. `opens` says
+   * which figure a pressed point is: `(p) => q.opens(p.index, "paid")`.
+   */
+  chart(on: HTMLElement, option: object, opens?: (at: Point) => Mark | null | undefined) {
+    const chart = chartOn(on, option, opens ? (at) => pressFigure(opens(at)?.figure) : undefined);
+    const numbers = numbersIn((option as { series?: unknown }).series);
+    drawn.set(on, { opens, numbers, points: () => (chart.isDisposed() ? [] : pointsOf(chart)) });
+    return chart;
+  },
 };
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
@@ -209,14 +249,27 @@ function Watch({ w }: { w: Watching }): null {
   const workNow = useRef(work);
   workNow.current = work;
   useEffect(() => sayUnanswered(w.query, w.id, result.failed, result.retry), [w, result.failed, result.retry]);
-  useEffect(() => () => sayUnanswered(w.query, w.id), [w]);
+  useEffect(
+    () => () => {
+      sayUnanswered(w.query, w.id);
+      for (const id of figures.keys()) if (id.startsWith(`${w.id}.`)) figures.delete(id);
+    },
+    [w],
+  );
   const declares = Boolean(definition.queries[w.query]?.work);
   const own = definition.datasets?.[definition.queries[w.query]?.source.dataset ?? ""];
+  const groups = groupsOf(definition.queries[w.query] ?? {});
   // The same rows for the same answer: a page told again because someone took one still finds its own.
   const rows = useMemo(
     () => rowsOf(result, own ? new Map(own.columns.map((c) => [c.name, c.type])) : null),
     [result, own],
   );
+  // Where each row stood in the answer, whatever order the page has since put them in.
+  const places = useMemo(() => new Map<object, number>(rows.map((r, i) => [r, i])), [rows]);
+  // Which answer a mark is of: one left on the page from before opens what it says, not what came after.
+  const turn = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new one for each answer
+  const mark = useMemo(() => `${w.id}.${turn.current++}`, [w.id, rows]);
   const key = result.key;
   const atWork = declares
     ? JSON.stringify([
@@ -231,16 +284,35 @@ function Watch({ w }: { w: Watching }): null {
   useLayoutEffect(() => {
     // Asked anew of the server for an Undo; a page has the record as it was told it.
     const { fresh: _, ...told } = work;
+    // The page's own array, which it may sort: a place in it is looked up by the row that's there.
+    const given = rows.slice();
+    const place = (row: number | object) =>
+      placeOf(typeof row === "number" ? (given[row] ?? row) : row, rows, places, groups, (why) =>
+        report("app", "error", `${w.query}: ${why}`),
+      );
     const answer: Answer = {
       ...result,
-      rows,
+      rows: given,
       show: (row, column, as = "number") => {
-        const cell = result.cell(row, column);
+        const at = place(row);
+        const cell = result.cell(at, column);
         const text = escaped(format(cell.value, as));
         return new Markup(
-          opens(cell)
-            ? `<span class="od-value" data-od-value="" data-od-figure="${w.id}:${row}:${escaped(column)}" role="button" tabindex="0" title="Open the rows behind this number">${text}</span>`
+          at >= 0 && opens(cell)
+            ? `<span class="od-value" data-od-value="" data-od-figure="${mark}:${at}:${escaped(column)}:${as}" role="button" tabindex="0" title="Open the rows behind this number">${text}</span>`
             : `<span class="od-value" data-od-value="">${text}</span>`,
+        );
+      },
+      opens: (row, column, as = "number") => {
+        const at = place(row);
+        const cell = result.cell(at, column);
+        const figure = at >= 0 ? opens(cell) : undefined;
+        if (!figure) return new Mark("", null);
+        const id = `${mark}:${at}:${column}:${as}`;
+        const words = `${figure.label}: ${format(cell.value, as)}. Open its rows`;
+        return new Mark(
+          `data-od-figure="${escaped(id)}" role="button" tabindex="0" aria-label="${escaped(words)}"`,
+          id,
         );
       },
       ...(declares
@@ -254,16 +326,15 @@ function Watch({ w }: { w: Watching }): null {
         : {}),
     };
     w.answer = answer;
-    figures.set(w.id, (row, column) => opens(result.cell(row, column))?.());
+    figures.set(mark, (row, column, as) => opens(result.cell(row, column), as) ?? null);
+    for (const old of figures.keys())
+      if (old.startsWith(`${w.id}.`) && Number(old.split(".")[1]) < turn.current - KEPT) figures.delete(old);
     try {
       unpressed(() => w.tell(answer));
     } catch (e) {
       console.error(e);
       report("app", "error", `drawing ${w.query}: ${said(e)}`);
     }
-    return () => {
-      figures.delete(w.id);
-    };
   }, [
     w.tell,
     result.status === "ok" ? result : null,
@@ -276,15 +347,44 @@ function Watch({ w }: { w: Watching }): null {
   ]);
   return null;
 }
-const figures = new Map<number, (row: number, column: string) => void>();
-const pressedFigure = (target: EventTarget | null): boolean => {
-  const at = target instanceof Element ? target.closest<HTMLElement>("[data-od-figure]") : null;
-  const [id, row, ...column] = (at?.dataset.odFigure ?? "").split(":");
-  const go = figures.get(Number(id));
-  if (!at || !go) return false;
-  go(Number(row), column.join(":"));
-  return true;
+/** Answers of one query whose marks still open: a page rarely keeps more than the last. */
+const KEPT = 8;
+/** What a figure of each answer opens, by its query's watcher and turn: none for a place or a column that opens nothing. */
+const figures = new Map<string, (row: number, column: string, as?: Format) => { label: string; go(): void } | null>();
+const figureAt = (figure: string | null | undefined) => {
+  const [id = "", row, column = "", as] = (figure ?? "").split(":");
+  return figures.get(id)?.(Number(row), column, as as Format | undefined) ?? null;
 };
+const pressFigure = (figure: string | null | undefined): boolean => {
+  const at = figureAt(figure);
+  at?.go();
+  return at !== null;
+};
+const pressedFigure = (target: EventTarget | null): boolean =>
+  target instanceof Element && pressFigure(target.closest<HTMLElement>("[data-od-figure]")?.dataset.odFigure);
+
+/**
+ * The place of a row in its answer. The row itself is the sure way to say it: a page that sorted or filtered the rows
+ * has other numbers for them, and a wrong place opens someone else's rows. One the page made from a row (a copy with
+ * its share beside it) is found by its groups.
+ */
+function placeOf(
+  row: number | object,
+  rows: object[],
+  places: Map<object, number>,
+  groups: string[],
+  wrong: (why: string) => void,
+): number {
+  if (typeof row === "number") return row;
+  const at = places.get(row);
+  if (at !== undefined) return at;
+  const of = row as Record<string, unknown>;
+  const found = groups.length
+    ? rows.findIndex((r) => groups.every((g) => g in of && (r as Record<string, unknown>)[g] === of[g]))
+    : -1;
+  if (found < 0) wrong("show and opens take one of its own rows, or a copy that keeps its groups.");
+  return found;
+}
 
 /** A page's script written for a whole document waits for it to be ready: here it is, by the time the script runs. */
 function readyAlready() {
@@ -331,6 +431,7 @@ function Page({ page, run }: { page: FreePage; run: () => void }): JSX.Element {
       changed = () => {};
       watching.clear();
       placed.clear();
+      drawn.clear();
       listeners.clear();
       root.style.display = "";
       document.body.removeAttribute("class");
@@ -366,6 +467,47 @@ function Page({ page, run }: { page: FreePage; run: () => void }): JSX.Element {
       {there.map((p) => createPortal(createElement(p.piece, p.props), p.on, String(p.id)))}
     </>
   );
+}
+
+/** What of this page opens rows, and what doesn't: for the render check. None when the App isn't a page. */
+export function shownNow(): Shown | null {
+  if (!store) return null;
+  const queries = store.definition.queries;
+  const answers = [...watching.values()].flatMap((w) => {
+    const measures = Object.keys(queries[w.query]?.measures ?? {});
+    return measures.length && w.answer?.status === "ok" ? [{ query: w.query, rows: w.answer.rows, measures }] : [];
+  });
+  const opened = new Set<string>();
+  const opening = (figure: string | null | undefined): boolean => {
+    if (!figureAt(figure)) return false;
+    const [id, row, measure] = (figure ?? "").split(":");
+    opened.add(`${watching.get(Number.parseInt(id ?? "", 10))?.query}:${row}:${measure}`);
+    return true;
+  };
+  const dead: Element[] = [];
+  for (const el of document.querySelectorAll<HTMLElement>("[data-od-figure]"))
+    if (!opening(el.dataset.odFigure)) dead.push(el);
+  // The ready-made pieces that open every figure they draw.
+  for (const p of placed.values())
+    if ((p.piece === PIECES.Chart || p.piece === PIECES.DataGrid) && typeof p.props.query === "string")
+      opened.add(`${p.props.query}:*`);
+  const charts: Shown["charts"] = [];
+  for (const [on, c] of drawn) {
+    if (!on.isConnected) {
+      drawn.delete(on);
+      continue;
+    }
+    // Asked of each of its points, as a press would.
+    const opens = c.points().filter((at) => {
+      try {
+        return opening(c.opens?.(at)?.figure);
+      } catch {
+        return false;
+      }
+    });
+    if (!opens.length) charts.push({ on, numbers: c.numbers });
+  }
+  return { answers, opened, charts, dead };
 }
 
 /** A free page's bundle calls this as it loads: its markup and styles, and what runs its scripts. */

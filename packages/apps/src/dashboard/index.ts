@@ -12,6 +12,7 @@ export {
   CONDITION_OPS,
   type Condition,
   DRILL_COLUMNS,
+  type DrillAsk,
   drillColumnsOf,
   filterValues,
   grantsOf,
@@ -55,6 +56,7 @@ export {
   SqlDataset,
   withOwnDatasets,
 } from "./definition";
+export { aboutFigure, type Figure, figureLabel, groupWords, measuredOf, rowsMake } from "./figure";
 export { sourceMark } from "./marks";
 export {
   isPeriodValue,
@@ -74,3 +76,4 @@ export {
   PlanPage,
   PlanSection,
 } from "./plan";
+export { human } from "./words";

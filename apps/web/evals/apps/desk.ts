@@ -19,6 +19,8 @@ export interface Desk {
   frame: Frame;
   /** The changes the page's code asked to keep, as the server would hear them. */
   saved: { section: string; set: Record<string, unknown> }[];
+  /** The texts the page's code asked to have copied. */
+  copied: string[];
   /** Someone else changes a record, which this page hasn't heard of. */
   other(key: string, to: Partial<WorkState["work"][number]>): void;
   /** Everything else the frame said, by method. */
@@ -57,6 +59,7 @@ export async function openApp(
   const { bundle, bundleHash } = built;
   const width = opts.width ?? 1280;
   const saved: Desk["saved"] = [];
+  const copied: string[] = [];
   type Kept = WorkState["work"][number];
   const work = new Map<string, Map<string, Kept>>();
   let changes = 0;
@@ -80,6 +83,7 @@ export async function openApp(
         return { id: r.id, status: "ok", result: { requestId: r.id, ...got } };
       });
     }
+    if (name === DASHBOARD_TOOLS.copy) copied.push(String(a.text));
     if (name !== DASHBOARD_TOOLS.work) return null;
     const set = a.set as (Record<string, string | null> & { key: string }) | undefined;
     const dataset = definition.queries[String(a.section)]?.source.dataset ?? "";
@@ -170,6 +174,7 @@ addEventListener("message", async (e) => {
     page,
     frame,
     saved,
+    copied,
     other: (key, to) => {
       for (const [dataset, records] of work) if (records.has(key)) change(dataset, key, to);
     },

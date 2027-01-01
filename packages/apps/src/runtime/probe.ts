@@ -196,12 +196,13 @@ export function probe(
     const drawing = parent instanceof SVGElement;
     const kids = [...parent.children].filter((k) => !positioned(k) && (!drawing || k instanceof SVGTextElement));
     if (kids.length < 2 || kids.length > 60) continue;
-    const boxes = kids.map((k) => ({ k, r: k.getBoundingClientRect() })).filter((b) => visible(b.r));
+    // Words that wrap have a box on each line: the one round them all covers whatever stands beside them.
+    const boxes = kids.flatMap((k) => [...k.getClientRects()].map((r) => ({ k, r }))).filter((b) => visible(b.r));
     for (let i = 0; i < boxes.length; i += 1) {
       for (let j = i + 1; j < boxes.length; j += 1) {
         const a = boxes[i];
         const b = boxes[j];
-        if (!a || !b) continue;
+        if (!a || !b || a.k === b.k) continue;
         const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
         const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
         if (w > 4 && h > 4) {

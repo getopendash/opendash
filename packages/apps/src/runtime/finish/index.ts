@@ -6,6 +6,7 @@
  */
 
 import { onRewrite } from "../lockdown";
+import { finishCopy } from "./copy";
 import { finishDates } from "./dates";
 import { finishHints } from "./hint";
 import { finger } from "./layer";
@@ -40,6 +41,7 @@ export function finishPage() {
   finishDates();
   finishHints();
   finishPlaces();
+  finishCopy();
   onRewrite(keepPlace);
   // A side panel closes with a press beside it, as Escape and its own button close it. The whole press: one that began
   // inside (words being selected) and ended outside isn't, and the focus goes back only once the press is over.
