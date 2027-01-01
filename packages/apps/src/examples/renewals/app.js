@@ -1,4 +1,4 @@
-import { barTip, seats, story, year } from "./lib/draw.js";
+import { barHint, seats, story, year } from "./lib/draw.js";
 import { day, many, money, MOODS, moodOf, next, say } from "./lib/words.js";
 const { html, format } = opendash;
 const $ = (id) => document.getElementById(id);
@@ -63,7 +63,7 @@ function drawYear() {
   at = year($("year"), rows, c.account_id, only);
   $("year").setAttribute("aria-valuemax", rows.length);
   $("year").setAttribute("aria-valuenow", rows.indexOf(c) + 1);
-  $("year").setAttribute("aria-valuetext", barTip(c));
+  $("year").setAttribute("aria-valuetext", barHint(c).replace("\n", ", "));
   $("moods").innerHTML = html`<span>Who signed in over the last 30 days:</span>${Object.entries(MOODS).map(([mood, text]) => {
     const of = rows.filter((r) => moodOf(r) === mood);
     return html`<button type="button" data-mood="${mood}" aria-pressed="${only === mood ? "true" : "false"}"><i style="background:var(--mood)"></i>${text} <b>${money(of.reduce((n, r) => n + r.yearly, 0))}</b></button>`;
@@ -113,23 +113,21 @@ function drawHold() {
 $("hold").addEventListener("click", (e) => {
   const button = e.target.closest("button");
   const { work } = renewals;
-  if (button) work.set(c.account_id, "take" in button.dataset ? { ownerId: work.me, status: work.statuses[0] } : { status: button.dataset.status });
+  if (button) work.set(c.account_id, "take" in button.dataset ? { ownerId: work.me, status: work.statuses[0] } : { status: button.dataset.status }, c.name);
 });
 $("note").addEventListener("input", () => $("note").classList.add("changed"));
 const keepNote = async () => {
-  if (await renewals.work.set(c.account_id, { note: $("note").firstElementChild.value.trim() || null })) $("note").classList.remove("changed");
+  if (await renewals.work.set(c.account_id, { note: $("note").firstElementChild.value.trim() || null }, c.name)) $("note").classList.remove("changed");
 };
 $("note").lastElementChild.addEventListener("click", keepNote);
 $("note").firstElementChild.addEventListener("keydown", (e) => e.key === "Enter" && keepNote());
 
-// The year: the bar nearest the pointer, and the arrow keys along it.
+// The year: a press takes the bar nearest the pointer, and the arrow keys go along it.
 const nearest = (e) => {
   const x = e.clientX - $("year").getBoundingClientRect().left;
   return rows.reduce((best, r, i) => (Math.abs(at[i] - x) < Math.abs(at[rows.indexOf(best)] - x) ? r : best), rows[0]);
 };
 $("year").addEventListener("click", (e) => rows.length && pick(nearest(e)));
-$("year").addEventListener("pointermove", (e) => rows.length && tip(barTip(nearest(e)), e));
-$("year").addEventListener("pointerleave", () => tip(null));
 $("year").addEventListener("keydown", (e) => {
   const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
   if (by) pick(rows[rows.indexOf(c) + by]);
@@ -159,15 +157,6 @@ $("find").addEventListener("keydown", (e) => {
   if (e.key === "Escape") $("found").hidden = true;
 });
 
-function tip(text, e) {
-  $("tip").hidden = !text;
-  if (!text) return;
-  $("tip").textContent = text;
-  $("tip").style.left = `${Math.min(e.clientX + 14, innerWidth - $("tip").offsetWidth - 10)}px`;
-  $("tip").style.top = `${e.clientY + 16}px`;
-}
-$("story").addEventListener("pointermove", (e) => tip(e.target.closest("[data-tip]")?.dataset.tip, e));
-$("story").addEventListener("pointerleave", () => tip(null));
 opendash.onChange(() => pick(rows.find((r) => String(r.account_id) === String(opendash.record))));
 new ResizeObserver(() => {
   if (!c) return;

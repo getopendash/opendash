@@ -1,0 +1,82 @@
+/* A page's own form elements, as the frame finishes them. What's !important is the arrow alone: an App's `background`
+   on a select would take it away, and leave the browser's against the edge. */
+select:not([multiple]):not([size]),
+input[type="date"] {
+  appearance: none !important;
+  padding-inline-end: 32px !important;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.9px),
+      currentColor calc(50% - 0.7px) calc(50% + 0.7px),
+      transparent calc(50% + 0.9px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.9px),
+      currentColor calc(50% - 0.7px) calc(50% + 0.7px),
+      transparent calc(50% + 0.9px)
+    ) !important;
+  background-position:
+    right 17px top calc(50% + 1px),
+    right 12px top calc(50% + 1px) !important;
+  background-size: 5px 5px !important;
+  background-repeat: no-repeat !important;
+}
+select:not([multiple]):not([size]) {
+  text-overflow: ellipsis;
+}
+:where(select:not(:disabled)) {
+  cursor: pointer;
+}
+input[type="date"]::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+:where(:focus-visible) {
+  outline-color: var(--od-ring, currentColor);
+}
+
+/* A panel from the side: <dialog data-side>, opened with showModal(). Any part of it is the App's to restyle. */
+:where(dialog) {
+  border: 0;
+  padding: 28px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+}
+:where(dialog)::backdrop {
+  background: rgb(0 0 0 / 0.38);
+}
+:where(dialog[data-side]) {
+  width: min(440px, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+  border-radius: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform: translateX(100%);
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    overlay 0.22s allow-discrete,
+    display 0.22s allow-discrete;
+}
+:where(dialog[data-side][open]) {
+  transform: none;
+}
+@starting-style {
+  :where(dialog[data-side][open]) {
+    transform: translateX(100%);
+  }
+}
+:where(html:has(dialog:modal)) {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(dialog[data-side]) {
+    transition: none;
+  }
+}

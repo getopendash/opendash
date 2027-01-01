@@ -94,8 +94,6 @@ h3 { margin-top: 48px; font-size: 24px; font-weight: 600; letter-spacing: -0.035
 #facts dd { font-weight: 600; font-size: 17px; letter-spacing: -0.02em; text-align: right; }
 #facts p { grid-column: 1 / -1; color: var(--soft); font-size: 14px; }
 
-#tip { position: fixed; z-index: 9; max-width: 260px; padding: 8px 12px; border-radius: 12px; background: var(--ink); color: var(--page); font-size: 13px; line-height: 1.4; pointer-events: none; }
-
 @media (max-width: 900px) {
   .past { grid-template-columns: minmax(0, 1fr); }
 }

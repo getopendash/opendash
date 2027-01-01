@@ -605,8 +605,8 @@ const Cell = z.union([z.string().max(200), z.number()]);
 const Condition = z.union([
   z.tuple([
     z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
-    z.enum(["in", "contains", ">=", "<=", "<"]),
-    z.union([Cell, z.array(Cell).max(50)]),
+    z.enum(["=", "in", "contains", ">=", "<=", "<"]),
+    z.union([Cell, z.boolean(), z.array(Cell).max(50)]),
   ]),
   z.tuple([z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/), z.literal("is null")]),
 ]);

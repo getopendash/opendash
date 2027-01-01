@@ -93,7 +93,7 @@ export default async function DashboardPage({
         ),
       )
     : {};
-  // The render check (apps as code): the draft its owner or an editor sees is measured at three widths for the
+  // The render check (apps as code): the draft its owner or an editor sees is measured at four widths for the
   // analyst.
   const appDraft = d.canEdit && showDraft && Boolean(d.draft?.revision);
   const check = appDraft ? await withTenant(viewer.ctx, (tx) => dashboards.renderCheckOf(tx, who, d.id)) : null;

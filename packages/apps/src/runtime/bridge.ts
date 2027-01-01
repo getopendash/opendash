@@ -41,25 +41,46 @@ export const mark = (name: string) => notify(FRAME_METHODS.mark, { name, t: Math
  * guards the records themselves.
  */
 let handling = false;
+/** Which press it is: what one of them saved is undone as one. */
+let latest = 0;
+let current = 0;
+export const pressNumber = (): number => current;
 const later = window.setTimeout.bind(window);
 /** Until the browser's next task: what's being handled now, and what waits on it, still count as the press. */
-export const asPressed = (): void => {
+export const asPressed = (press = latest): void => {
   handling = true;
+  current = press;
   later(() => {
     handling = false;
   }, 0);
 };
+const TICKED = /^(?:checkbox|radio)$/;
 const PRESSES = ["pointerdown", "pointerup", "click", "dblclick", "keydown", "keyup", "input", "change", "drop"];
 for (const type of PRESSES) {
   window.addEventListener(
     type,
     (e) => {
-      if (e.isTrusted) asPressed();
+      if (!e.isTrusted) return;
+      // A script that ticks a box makes the browser say `input` and `change` itself: a person's tick is a click first.
+      if ((type === "input" || type === "change") && e.target instanceof HTMLInputElement && TICKED.test(e.target.type))
+        return;
+      if (type === "pointerdown" || (type === "keydown" && !(e as KeyboardEvent).repeat)) latest += 1;
+      asPressed();
     },
     { capture: true, passive: true },
   );
 }
 export const pressedNow = (): boolean => handling;
+/** Runs what a page draws for an answer: however it came to be drawn, drawing is nobody's press. */
+export const unpressed = (run: () => void): void => {
+  const was = handling;
+  handling = false;
+  try {
+    run();
+  } finally {
+    handling = was;
+  }
+};
 // A timer already due can run before the one above ends the press (a page's own changed a record that way, one press in
 // five). The press's handler and what it awaits are done by the time any timer runs: so each ends the press first.
 for (const name of ["setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback"] as const) {

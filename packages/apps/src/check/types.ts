@@ -74,7 +74,7 @@ declare module "@opendash/app" {
     cell(row: number, column: ColumnOf<Q>): Cell;
     col<C extends ColumnOf<Q>>(column: C): ArrayLike<Row<Q>[C]>;
   }
-  export type Condition = [column: string, op: "in" | "contains" | ">=" | "<=" | "<" | "is null", value?: unknown];
+  export type Condition = [column: string, op: "=" | "in" | "contains" | ">=" | "<=" | "<" | "is null", value?: unknown];
   /**
    * A named query's answer under the App's filters: status loading, ok or error; rows; cell(row, column) a traced
    * value for Value. Paging, sort, conditions and a record only as its query declares them (the server holds it).
@@ -229,7 +229,8 @@ declare const opendash: {
   draw(on: Element, piece: "DataGrid" | "Chart" | "Filters" | "Filter" | "Summary" | "Source", props?: object): { remove(): void };
 };
 type Format = "number" | "money" | "money-compact" | "percent" | "date" | "text";
-interface Ask { page?: number; pageSize?: number; sort?: string; search?: string; where?: [column: string, op: string, value?: unknown][]; record?: string | number }
+/** \`where\` narrows a query whose rows declare "conditions", by its own columns: [["month", "=", "2026-05"], ["plan", "in", ["Pro", "Team"]]]; [] for none. */
+interface Ask { page?: number; pageSize?: number; sort?: string; search?: string; where?: [column: string, op: "=" | "in" | "contains" | ">=" | "<=" | "<" | "is null", value?: unknown][]; record?: string | number }
 interface Answer {
   status: "loading" | "ok" | "error"; error?: string; retry?(): void;
   /** Its rows, by the query's own columns: numbers are numbers, a date is ISO text, a yes/no is true or false. */
@@ -250,8 +251,8 @@ interface Answer {
     /** Whether this person may change it, their id, the people a record can go to, the statuses declared. */
     canWork: boolean; me: string | null; people: { id: string; name: string }[]; statuses: string[];
     of(key: string | number): { ownerId: string | null; owner: string | null; status: string | null; followUp: string | null; note: string | null };
-    /** Saves a change, only from something the person pressed or typed. True once it's kept. */
-    set(key: string | number, change: { ownerId?: string | null; status?: string | null; followUp?: string | null; note?: string | null }): Promise<boolean>;
+    /** Saves a change, only from something the person pressed or typed. True once it's kept. OpenDash says it was saved, with Undo, or why it wasn't, with Try again; \`name\` is what it's about, for those words (the customer's name). */
+    set(key: string | number, change: { ownerId?: string | null; status?: string | null; followUp?: string | null; note?: string | null }, name?: string): Promise<boolean>;
     saving(key: string | number): boolean;
     /** The query's declared actions, and one asked for: the person confirms it on OpenDash's own dialog. */
     actions: { id: string; label: string }[]; act(key: string | number, action: string): void;

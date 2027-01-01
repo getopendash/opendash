@@ -26,7 +26,7 @@ const shown = (which: (file: string) => boolean) =>
 export const pageCraft: BuiltinSkill = {
   name: "page-craft",
   title: "Page craft",
-  version: 2,
+  version: 3,
   description:
     "Writing or changing an App's page: HTML, CSS and JavaScript, the opendash object its data comes through, light and dark, small screens",
   body: `An App is a web page. Write it the way you'd write one by hand: any layout, any look, your own type sizes, colours, drawings and motion. Nothing of OpenDash's is on it unless you put it there.
@@ -63,6 +63,20 @@ ${PAGE_DTS.trim()}
 - An element you give to \`opendash.draw\` is the piece's: put nothing else in it.
 - Ask for what a screen needs together, as the script starts. A query that waits for another's answer makes the person wait twice.
 
+## What's pressed, pointed at and typed in
+
+Write the plain element and style how it looks closed: OpenDash does what the browser does badly, in your page's type, colours and corners. Don't build your own menu, calendar, tooltip or toast.
+
+- **A choice from a list** is a \`<select>\`. Its menu opens in your look, by mouse and by keyboard, with a search from nine choices on. \`data-note\` on an option is a second word beside it (the plan, how many they have); a first \`<option value="" hidden>Give to…</option>\` is what it says before anything is chosen.
+- **A day** is an \`<input type="date">\`: a month opens, held to its \`min\` and \`max\`.
+- **What a mark is**: every bar, dot, square and line that stands for a record or a number has \`data-hint="Maya Chen\\nJoined May 4, last seen Oct 2"\`, the name first, then the figures. It shows at once, and by keyboard on what takes the focus. Thin marks get a see-through shape over them, as tall as the drawing, with the hint on it. So does a button that is only an icon.
+- **One record beside the list** is a \`<dialog data-side>\` opened with \`showModal()\`: it slides in, holds the focus, and closes with Escape or a press beside it. Give it a button that closes it as well. A \`<dialog>\` without \`data-side\` stands in the middle.
+- **After a save** OpenDash says what was kept, with Undo, or why it wasn't, with Try again. Say the record's name as the third word: \`q.work.set(id, { status }, row.name)\`. Write no "Saved" of your own. The same for a list that couldn't change: it says why over the page.
+- **A filter** the page asks with is \`q.ask({ where: [["month", "=", "2026-05"]] })\` on a query whose rows take conditions; \`where: []\` shows all again. What's chosen stays readable on the page, with a way back to all.
+- **Written again, kept in place**: when you write a part of the page again, the focus, half-typed words, an open menu and the scroll stay where the person had them. Give a field a \`name\`, and each row its record's key in \`data-id\`: that's how a half-written note goes with its own customer when the rows change places.
+
+Four states that are not one: at rest, pointed at, the keyboard's focus, and chosen. Pointed at is a shade; chosen is unmistakable without the pointer and has \`aria-pressed\`; the focus is a ring on a button, and on a field its own line or border darkened, never a second box around it. Nothing on the page moves when something is pointed at. Controls that stand in a row have one height and one corner. What can't be pressed now looks it, and a save button is there once there's something to save.
+
 ## Numbers
 
 Every number on the page comes from an answer: a row's own value, or one worked out from its rows in the script. Never type one in, not in the markup and not as an example; the save refuses money, percentages, decimals and separated thousands written in text. A total over many rows is a query of measures: draw it with \`q.show(0, "worth", "money")\` and pressing it opens the rows behind it.
@@ -73,10 +87,11 @@ Each page gets the same care as the first: its own subject, its own sentence and
 
 ## Small screens
 
-It's seen full width, beside the analyst (600 to 800px) and on a phone (390px). In here \`@media (max-width: …)\` is the page's own width. Grid columns that hold text or a drawing are \`minmax(0, 1fr)\`; a drawing sized in pixels is drawn again when its room changes (\`ResizeObserver\`).
+It's seen full width, in a smaller window (1000px), beside the analyst (600 to 800px) and on a phone (390px). Labels along a scale are left out where there's no room for them. In here \`@media (max-width: …)\` is the page's own width. Grid columns that hold text or a drawing are \`minmax(0, 1fr)\`; a drawing sized in pixels is drawn again when its room changes (\`ResizeObserver\`).
 
 ## Before you save
 
+- Press everything once in your head: what does it ask, what changes, what if the answer fails? Then \`app_check\` presses one of each for you and says what failed, what did nothing and which drawing has no hint.
 - Real elements: buttons, headings, lists, a label on every input. Anything done with the pointer is done with the keyboard too. A colour that means something is also said in words.
 - Motion that helps the eye follow a change, off under \`prefers-reduced-motion\`.
 - Look at it as someone who opens it for the first time: what do they see first, and is it what they came for?

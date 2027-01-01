@@ -19,6 +19,8 @@ export interface Desk {
   frame: Frame;
   /** The changes the page's code asked to keep, as the server would hear them. */
   saved: { section: string; set: Record<string, unknown> }[];
+  /** Someone else changes a record, which this page hasn't heard of. */
+  other(key: string, to: Partial<WorkState["work"][number]>): void;
   /** Everything else the frame said, by method. */
   said(method: string): Promise<unknown[]>;
   /** What the render check finds at this width, with its picture; of the screen those buttons open, given `press`. */
@@ -36,11 +38,13 @@ export async function openApp(
     /** Work kept before it opens, by dataset and record. */
     had?: Record<string, Record<string, Partial<WorkState["work"][number]>>>;
     /** What the source says, for an App on other data than the desk's; a text is why it failed. */
-    answers?: (ask: { query: string; record?: string | number }) => ReturnType<typeof answer> | string;
+    answers?: (ask: { query: string; record?: string | number; search?: string }) => ReturnType<typeof answer> | string;
     /** Handed over as soon as it's loaded, its answers still to come (or never, when one fails). */
     early?: boolean;
     /** How long the source takes to answer a query, in ms. */
     slowQuery?: (query: string) => number;
+    /** Why the server won't keep a change, when it won't. */
+    refuse?: (set: Record<string, unknown>) => string | null;
     /** How long the server takes to answer a change, in ms. */
     slow?: (set: Record<string, unknown>) => number;
   } = {},
@@ -70,7 +74,7 @@ export async function openApp(
     if (name === DASHBOARD_TOOLS.query) {
       const waits = (a.requests as { query: string }[]).map((r) => opts.slowQuery?.(r.query) ?? 0);
       if (Math.max(...waits) > 0) await new Promise((r) => setTimeout(r, Math.max(...waits)));
-      return (a.requests as { id: string; query: string; record?: string | number }[]).map((r) => {
+      return (a.requests as { id: string; query: string; record?: string | number; search?: string }[]).map((r) => {
         const got = (opts.answers ?? answer)(r);
         if (typeof got === "string") return { id: r.id, status: "failed", error: got };
         return { id: r.id, status: "ok", result: { requestId: r.id, ...got } };
@@ -79,6 +83,8 @@ export async function openApp(
     if (name !== DASHBOARD_TOOLS.work) return null;
     const set = a.set as (Record<string, string | null> & { key: string }) | undefined;
     const dataset = definition.queries[String(a.section)]?.source.dataset ?? "";
+    const refused = set && opts.refuse?.(set);
+    if (refused) return { refused };
     if (set) {
       saved.push({ section: String(a.section), set });
       change(dataset, set.key, set);
@@ -131,7 +137,8 @@ addEventListener("message", async (e) => {
   if (e.source !== w() || !m || m.jsonrpc !== "2.0") return;
   if (m.method === "${FRAME_METHODS.call}") {
     const result = await window.__answer(m.params.name, m.params.arguments);
-    return w().postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
+    const said = result?.refused ? { error: { message: result.refused } } : { result };
+    return w().postMessage({ jsonrpc: "2.0", id: m.id, ...said }, "*");
   }
   window.said.push(m);
   if (m.method === "${FRAME_METHODS.mark}" && m.params.name === "loaded")
@@ -163,6 +170,9 @@ addEventListener("message", async (e) => {
     page,
     frame,
     saved,
+    other: (key, to) => {
+      for (const [dataset, records] of work) if (records.has(key)) change(dataset, key, to);
+    },
     said,
     async probe(press = []) {
       const before = (await said(FRAME_METHODS.probed)).length;

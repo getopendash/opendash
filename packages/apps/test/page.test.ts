@@ -93,6 +93,14 @@ describe("a free page", () => {
     expect(await said({ "/app.js": 'function draw(q) { q.work.of(1); }\nopendash.query("q_open", draw);' })).toMatch(
       work,
     );
+    // A condition the server doesn't take: pressing a month once changed a list's heading and never its rows.
+    const ask = (where: string) =>
+      said({
+        "/app.js": `const q = opendash.query("q_queue", () => {});\nconst by = (m, op) => q.ask({ page: 0, where: ${where} });`,
+      });
+    expect(await ask('[["month", "==", m]]')).toMatch(/\/app\.js:2 "==" isn't a condition a query takes: write "="/);
+    expect(await ask('m ? [["month", "before", m]] : []')).toMatch(/"before" isn't a condition .*one of "=", "in"/);
+    expect(await ask('m ? [["month", "=", m], ["plan", "in", ["eq", "like"]], ["x", op, 1]] : []')).toBe("");
     const inline = html.replace('document.querySelector("h1")', 'fetch("https://x.test"); location');
     const out = await said({ "/index.html": inline });
     expect(out).toMatch(/\/index\.html:15 fetch\(\) isn't allowed: an App reads data only through opendash\.query/);

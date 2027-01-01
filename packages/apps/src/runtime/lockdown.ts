@@ -50,6 +50,12 @@ const refuse = (what: string) => () => {
   throw new DOMEx(`${what} isn't available to Apps`, "SecurityError");
 };
 
+/** What stands around a page writing an element's markup again: its frame gives the person their place back (finish). */
+let rewrite = (_: Element, write: () => void): void => write();
+export const onRewrite = (around: typeof rewrite): void => {
+  rewrite = around;
+};
+
 export function lockdown(): void {
   const w = window as unknown as Record<string, unknown>;
   for (const k of [
@@ -223,7 +229,10 @@ export function lockdown(): void {
     if (apply(setHas, textOnly, [name])) return void apply(setText, target, [Str(v)]);
     const into = name === "template" ? (apply(contentOf, target, []) as DocumentFragment) : target;
     const nodes = clean(v, isElement ? (target as Element) : null);
-    apply((apply(nodeTypeOf, into, []) as number) === 1 ? elementReplace : fragmentReplace, into, [nodes]);
+    const write = () =>
+      apply((apply(nodeTypeOf, into, []) as number) === 1 ? elementReplace : fragmentReplace, into, [nodes]);
+    if (isElement) rewrite(target as Element, write);
+    else write();
   };
   for (const proto of [Element.prototype, ShadowRoot.prototype]) {
     const d = getDescriptor(proto, "innerHTML");

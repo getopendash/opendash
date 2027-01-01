@@ -16,6 +16,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { unpressed } from "./bridge";
 import {
   AppFilter,
   AppFilters,
@@ -29,6 +30,7 @@ import {
   useStore,
   useWork,
 } from "./dashboard";
+import { saveAndSay, sayUnanswered } from "./finish/saved";
 import { chartOn } from "./kit";
 import { type Format, format } from "./values";
 
@@ -40,7 +42,10 @@ interface FreePage {
 
 type Ask = NonNullable<Parameters<typeof useQuery>[1]>;
 type NamedResult = ReturnType<typeof useQuery>;
-type Work = ReturnType<typeof useWork>;
+/** The team's work as a page has it: what it saves, or couldn't, the frame says (`saveAndSay`), so `error` is only ever why it didn't load. */
+type Work = Omit<ReturnType<typeof useWork>, "set" | "fresh"> & {
+  set(key: string | number, change: Parameters<ReturnType<typeof useWork>["set"]>[1], name?: string): Promise<boolean>;
+};
 /** An answer as a page's script gets it. */
 export type Answer = NamedResult & {
   /** A figure of the answer as markup: pressing it opens the rows behind it. */
@@ -200,6 +205,11 @@ function Watch({ w }: { w: Watching }): null {
   const work = useWork(result);
   const { definition, report } = useStore();
   const opens = useOpenFigure(w.query);
+  // The work as it is now, for an Undo pressed some answers later.
+  const workNow = useRef(work);
+  workNow.current = work;
+  useEffect(() => sayUnanswered(w.query, w.id, result.failed, result.retry), [w, result.failed, result.retry]);
+  useEffect(() => () => sayUnanswered(w.query, w.id), [w]);
   const declares = Boolean(definition.queries[w.query]?.work);
   const own = definition.datasets?.[definition.queries[w.query]?.source.dataset ?? ""];
   // The same rows for the same answer: a page told again because someone took one still finds its own.
@@ -219,6 +229,8 @@ function Watch({ w }: { w: Watching }): null {
     : "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: told for a new answer or new work, never for a redraw
   useLayoutEffect(() => {
+    // Asked anew of the server for an Undo; a page has the record as it was told it.
+    const { fresh: _, ...told } = work;
     const answer: Answer = {
       ...result,
       rows,
@@ -231,12 +243,20 @@ function Watch({ w }: { w: Watching }): null {
             : `<span class="od-value" data-od-value="">${text}</span>`,
         );
       },
-      ...(declares ? { work } : {}),
+      ...(declares
+        ? {
+            work: {
+              ...told,
+              error: work.status === "error" ? work.error : null,
+              set: (key, change, name) => saveAndSay(() => workNow.current, w.query, key, change, name),
+            },
+          }
+        : {}),
     };
     w.answer = answer;
     figures.set(w.id, (row, column) => opens(result.cell(row, column))?.());
     try {
-      w.tell(answer);
+      unpressed(() => w.tell(answer));
     } catch (e) {
       console.error(e);
       report("app", "error", `drawing ${w.query}: ${said(e)}`);

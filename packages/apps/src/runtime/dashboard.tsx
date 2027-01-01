@@ -42,7 +42,7 @@ import {
   type SummaryState,
   type WorkState,
 } from "../protocol";
-import { asPressed, callTool, notify, pressedNow } from "./bridge";
+import { asPressed, callTool, notify, pressedNow, pressNumber } from "./bridge";
 import { type ChartInput, drawChart, human, Palette } from "./charts";
 import { DateRange, InlineLabels, ValuePicker } from "./controls";
 import {
@@ -318,8 +318,10 @@ function useLate(loading: boolean): boolean {
 function useReport(id: string, result: NamedResult) {
   const { report, generation } = useStore();
   const state = stateOf(result);
+  // An answer it couldn't get while an older one still shows says why too: the render check passes it on.
+  const why = result.error ?? result.failed;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new generation reports the same state again
-  useEffect(() => report(id, state, result.error), [id, state, result.error, report, generation]);
+  useEffect(() => report(id, state, why), [id, state, why, report, generation]);
 }
 
 /**
@@ -614,6 +616,7 @@ function ChartSection({ s }: { s: ChartSpec }) {
 function conditionWords(c: Condition, label: string): string {
   const v = c[2];
   if (c[1] === "in") return `${label}: ${(v as unknown[]).join(", ")}`;
+  if (c[1] === "=") return `${label}: ${String(v)}`;
   if (c[1] === "contains") return `${label} contains ${String(v)}`;
   if (c[1] === "is null") return `${label} is empty`;
   const date = typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
@@ -1448,7 +1451,7 @@ function useKeptWork(section: string, declared: NamedQuery["work"], result: Name
       stopped = true;
     };
   }, [on, keysText, store.revision, snapshot]);
-  const save = async (key: string, patch: WorkChange): Promise<boolean> => {
+  const save = async (key: string, patch: WorkChange, failed?: (why: string) => void): Promise<boolean> => {
     const at = recordAt(dataset, key);
     const note = "note" in patch ? (patch.note ?? "") : null;
     if (note !== null) notesSent.set(at, note);
@@ -1469,7 +1472,9 @@ function useKeptWork(section: string, declared: NamedQuery["work"], result: Name
       keepWork(dataset, await mine);
       return true;
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "It wasn't saved.");
+      const why = e instanceof Error ? e.message : "It wasn't saved.";
+      setError(why);
+      failed?.(why);
       return false;
     } finally {
       if (workSaving.get(at) === mine) workSaving.delete(at);
@@ -1481,10 +1486,21 @@ function useKeptWork(section: string, declared: NamedQuery["work"], result: Name
       });
     }
   };
+  /** One record as the server has it now. */
+  const read = async (key: string) => {
+    const got = await callTool<WorkState>(DASHBOARD_TOOLS.work, {
+      revision: store.revision,
+      section,
+      keys: [key],
+      ...(snapshot ? { snapshot } : {}),
+    });
+    keepWork(dataset, got);
+    return got.work.find((w) => w.key === key);
+  };
   const known = workKnown.get(dataset);
   const state: WorkState | null =
     who?.on === on ? { ...who.got, work: keys.flatMap((k) => known?.get(k) ?? []) } : null;
-  return { keys, state, error: problem?.on === on ? problem.message : null, setError, saving, save };
+  return { keys, state, error: problem?.on === on ? problem.message : null, setError, saving, save, read };
 }
 
 const datasetOf = (q: NamedQuery | undefined) => (q ? `${q.source.connection}\u0000${q.source.dataset}` : "");
@@ -1535,15 +1551,30 @@ export function useWork(result: NamedResult) {
       };
     },
     saving: (key: string | number | null | undefined) => saving.has(String(key ?? "")),
-    set: async (key: string | number, change: WorkChange): Promise<boolean> => {
+    set: async (key: string | number, change: WorkChange, failed?: (why: string) => void): Promise<boolean> => {
       if (!pressedNow()) {
-        kept.setError("A change is saved from something you press, never by itself.");
+        const why = "A change is saved from something you press, never by itself.";
+        kept.setError(why);
+        failed?.(why);
         return false;
       }
-      const ok = await kept.save(String(key), change);
+      const press = pressNumber();
+      const ok = await kept.save(String(key), change, failed);
       // What the same press goes on to do once it's saved (the next record of several) is still that press.
-      asPressed();
+      asPressed(press);
       return ok;
+    },
+    /** A record as the server has it now, asked before a change is put back: someone may have changed it since. */
+    fresh: async (key: string | number) => {
+      const press = pressedNow() ? pressNumber() : null;
+      const w = await kept.read(String(key));
+      if (press !== null) asPressed(press);
+      return {
+        ownerId: w?.ownerId ?? null,
+        status: w?.status ?? null,
+        followUp: w?.followUp ?? null,
+        note: w?.note ?? null,
+      };
     },
     /** The query's declared actions: each is confirmed on OpenDash's own dialog before anything is sent. */
     actions: (q?.actions ?? []).map((a) => ({ id: a.id, label: a.label })),

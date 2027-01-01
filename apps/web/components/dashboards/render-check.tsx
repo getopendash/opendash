@@ -1,14 +1,18 @@
 "use client";
 
-import { MAX_PICTURE, PICTURE_PREFIX, type Probed } from "@opendash/apps/protocol";
+import { MAX_PICTURE, PICTURE_PREFIX, type Probed, RENDER_WIDTHS } from "@opendash/apps/protocol";
 import { useRef, useState } from "react";
 import { useSettled } from "@/components/dashboards/app-settled";
 import { DashboardHost } from "@/components/dashboards/dashboard-host";
 import { api } from "@/lib/api";
 
-/** The widths an App is measured at: a phone, beside the analyst, full width; each as Tailwind's spacing says it. */
-export const RENDER_WIDTHS = [390, 760, 1280] as const;
-const WIDTH_CLASS: Record<(typeof RENDER_WIDTHS)[number], string> = { 390: "w-97.5", 760: "w-190", 1280: "w-320" };
+/** Each width an App is measured at, as Tailwind's spacing says it. */
+const WIDTH_CLASS: Record<(typeof RENDER_WIDTHS)[number], string> = {
+  390: "w-97.5",
+  760: "w-190",
+  1000: "w-250",
+  1280: "w-320",
+};
 /**
  * Times a width is measured again while its answers are still loading: each measure waits up to twelve seconds for
  * them, so seven in all outlast a service's slowest call (70 s).
@@ -18,15 +22,15 @@ const MEASURES_UNSETTLED = 7;
 type HostProps = Parameters<typeof DashboardHost>[0];
 
 /**
- * The render check: the owner's draft drawn three more times, hidden, at a phone's width,
- * beside the analyst and full width, each measuring itself once its answers settle; what each found is kept with the
+ * The render check: the owner's draft drawn four more times, hidden, at a phone's width, beside the analyst, in a
+ * smaller window and full width, each measuring itself once its answers settle; what each found is kept with the
  * revision for the analyst to read before it says the App is done. Only for widths not measured settled for this
  * revision yet. A width measured while its answers still loaded is kept as unsettled and measured again (the analyst
  * is told it isn't known clean meanwhile); each copy goes once it has said with its answers in, or after its last try.
  * Nothing shows: it's for the analyst.
  *
  * The copies wait for the App the person is looking at (it has drawn and nothing of it is loading, or a few seconds
- * have passed): three hidden frames no longer load beside the one they opened the page to see. Then each width is
+ * have passed): the hidden frames no longer load beside the one they opened the page to see. Then each width is
  * measured on its own, as before: one that hangs never holds the others up.
  */
 export function RenderCheck({

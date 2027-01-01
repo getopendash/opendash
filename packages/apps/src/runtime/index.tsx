@@ -19,7 +19,7 @@ lockdown();
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { createRoot, type Root } from "react-dom/client";
-import { type DrawDashboard, FRAME_METHODS, HOST_METHODS, MAX_PRESSES, PICTURE_WIDTHS } from "../protocol";
+import { type DrawDashboard, FRAME_METHODS, HOST_METHODS, MAX_PRESSES, PICTURE_WIDTHS, TRIED_WIDTH } from "../protocol";
 import { mark, notify } from "./bridge";
 import {
   AppFilter,
@@ -44,11 +44,13 @@ import {
   useRecord,
   useWork,
 } from "./dashboard";
+import { finishPage } from "./finish";
 import { Fragment as DevFragment, jsxDEV } from "./jsx-dev";
 import { registerPage } from "./page";
 import { BLOCKED_EVENTS, createPicker } from "./pick";
 import { picture } from "./picture";
 import { buttonSaying, type ProbeFinding, probe, speedFindings } from "./probe";
+import { tryOut } from "./trial";
 import { AssumptionProvider, derive, format, useAssumption } from "./values";
 
 mark("runtime");
@@ -78,6 +80,8 @@ const draw = (d: DrawDashboard) => {
 };
 /** An App with no query to wait for is measured as it is, once it has had this long to draw. */
 const NO_QUERIES_MS = 2_500;
+/** Whether the App drawn is a page of its own HTML: what the frame finishes, and tries. */
+let aPage = false;
 /** What the pieces of the App drawn here said; an earlier revision's say nothing of it. */
 const said = () => (currentStates().revision === drawn ? currentStates().states : {});
 /** Until the drawn revision's answers have settled (none loading, for a moment) or twelve seconds pass. */
@@ -128,6 +132,15 @@ async function runProbe(press: string[] = []) {
   const width = window.innerWidth;
   // Once its answers are in: a picture of loading states shows nothing of the design.
   const shot = root && !unsettled && PICTURE_WIDTHS.includes(width) ? await picture(root) : null;
+  // A page is also used, once it has been measured and pictured as it opens (this copy goes after).
+  // What was measured and pictured is told whatever comes of it.
+  if (root && aPage && !unsettled && width === TRIED_WIDTH)
+    findings.push(
+      ...(await tryOut(root, said).catch((e: unknown) => {
+        console.error(e);
+        return [];
+      })),
+    );
   notify(FRAME_METHODS.probed, {
     revision,
     width,
@@ -217,6 +230,8 @@ const appRuntime = {
   // A free page: its ground goes under its own CSS (Tailwind's lowest layer), so a plain `body { … }` of its own holds.
   registerPage: (...page: Parameters<typeof registerPage>) => {
     ground.replaceSync(`@layer theme{${__OD_GROUND__}}`);
+    finishPage();
+    aPage = true;
     registerPage(...page);
   },
   appFailed,

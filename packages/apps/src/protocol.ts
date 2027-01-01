@@ -382,7 +382,10 @@ export interface FrameMark {
 export interface Probed {
   revision: string;
   width: number;
-  findings: { kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "speed"; message: string }[];
+  findings: {
+    kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "use" | "speed";
+    message: string;
+  }[];
   /** The answers hadn't all settled when it measured (it waited as long as it could). */
   unsettled?: boolean;
   /** The page as it looks there, as a JPEG data URL: what the analyst sees of its own App (runtime/picture.ts). */
@@ -393,6 +396,10 @@ export interface Probed {
 export const MAX_PRESSES = 3;
 export const MAX_PRESS = 80;
 
+/** The widths an App is measured at: a phone, beside the analyst, a smaller window, full width. */
+export const RENDER_WIDTHS = [390, 760, 1000, 1280] as const;
+/** The one it's also tried at: its buttons pressed, its drawings pointed at. */
+export const TRIED_WIDTH = 1280;
 /** The widths whose picture the analyst is shown: the whole page, and a phone's. */
 export const PICTURE_WIDTHS: readonly number[] = [1280, 390];
 /** The longest picture kept, as base64: a page's worth of text at the size it's drawn is about half of it. */

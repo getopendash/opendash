@@ -27,8 +27,8 @@ export class BindRefused extends Error {
  * A rows query's own condition on one of its columns: a column it lists, an operator from a short list, and values
  * bound as parameters. Never a column, operator or expression the definition doesn't allow.
  */
-export type Condition = [string, "in" | "contains" | ">=" | "<=" | "<" | "is null", unknown?];
-export const CONDITION_OPS = ["in", "contains", ">=", "<=", "<", "is null"] as const;
+export const CONDITION_OPS = ["=", "in", "contains", ">=", "<=", "<", "is null"] as const;
+export type Condition = [string, (typeof CONDITION_OPS)[number], unknown?];
 /** At most this many conditions on a query, and values in an `in`. */
 export const MAX_CONDITIONS = 8;
 export const MAX_VALUES = 50;
@@ -163,9 +163,16 @@ function conditions(d: Definition, queryId: string, q: NamedQuery, sent: Conditi
     if (typeof column !== "string" || !q.select.includes(column))
       throw new BindRefused(`${queryId} doesn't list ${String(column)}.`);
     if (!(CONDITION_OPS as readonly unknown[]).includes(op))
-      throw new BindRefused(`"${String(op)}" isn't a condition here.`);
+      throw new BindRefused(`"${String(op)}" isn't a condition here. It's one of ${CONDITION_OPS.join(", ")}.`);
     if (column === skip) continue;
-    if (op === "in") {
+    if (op === "=") {
+      const ok =
+        (typeof value === "string" && value.length <= 200) ||
+        (typeof value === "number" && Number.isFinite(value)) ||
+        typeof value === "boolean";
+      if (!ok) throw new BindRefused(`"=" takes one value: text, a number, true or false.`);
+      out.push([column, "=", value]);
+    } else if (op === "in") {
       if (!Array.isArray(value) || !value.length || value.length > MAX_VALUES)
         throw new BindRefused(`"in" takes 1 to ${MAX_VALUES} values.`);
       for (const v of value) {

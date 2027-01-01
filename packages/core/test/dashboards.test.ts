@@ -1001,7 +1001,7 @@ describe("work that doesn't build yet (apps as code)", () => {
 });
 
 describe("the render check (apps as code)", () => {
-  it("keeps what the browser measured for the draft's own revision, three widths at most, until the next save", async () => {
+  it("keeps what the browser measured for the draft's own revision, four widths at most, until the next save", async () => {
     const { renderCheckOf, saveRenderCheck } = dashboards;
     const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Measured" }));
     const save = (title: string, at: string | null) =>
@@ -1023,12 +1023,13 @@ describe("the render check (apps as code)", () => {
       ]),
     ).toBe(true);
     expect(await keep(first.revision, 760)).toBe(true);
+    expect(await keep(first.revision, 1000)).toBe(true);
     expect(await keep(first.revision, 1280)).toBe(true);
-    // A fourth width, and an older revision, are dropped.
+    // A fifth width, and an older revision, are dropped.
     expect(await keep(first.revision, 1440)).toBe(false);
     expect(await keep("not-its-revision", 390)).toBe(false);
     const check = await s.tenant((tx) => renderCheckOf(tx, maya(), id));
-    expect(Object.keys(check?.widths ?? {}).sort()).toEqual(["1280", "390", "760"]);
+    expect(Object.keys(check?.widths ?? {}).sort()).toEqual(["1000", "1280", "390", "760"]);
     expect(check?.widths["390"]?.findings).toEqual([{ kind: "overlap", message: "A and B overlap at 390px." }]);
     // Only its owner reads or writes it.
     await expect(s.tenant((tx) => renderCheckOf(tx, asBob(), id))).rejects.toMatchObject({ code: "not_found" });

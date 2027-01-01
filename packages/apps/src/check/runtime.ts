@@ -82,6 +82,7 @@ export function runtime(): Promise<BuiltRuntime> {
 
 export async function buildRuntime(): Promise<BuiltRuntime> {
   const { ground, pieces } = runtimeCss();
+  const finish = readFileSync(path.join(RUNTIME_DIR, "finish/finish.css"), "utf8");
   const res = await esbuild.build({
     entryPoints: [path.join(RUNTIME_DIR, "index.tsx")],
     bundle: true,
@@ -96,6 +97,7 @@ export async function buildRuntime(): Promise<BuiltRuntime> {
       "process.env.NODE_ENV": '"production"',
       __OD_GROUND__: JSON.stringify(ground),
       __OD_PIECES__: JSON.stringify(pieces),
+      __OD_FINISH__: JSON.stringify(finish),
     },
     logLevel: "silent",
   });

@@ -9,7 +9,7 @@
 import type { OpenSpeed } from "../protocol";
 
 export interface ProbeFinding {
-  kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "speed";
+  kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "use" | "speed";
   message: string;
 }
 
@@ -73,25 +73,26 @@ export function buttonSaying(root: Element, words: string): HTMLElement | null {
   );
 }
 
+/** Where an element's words are seen: no further than the box that cuts them off (a long name behind its "…" ends there). */
+const words = (cell: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(cell);
+  const all = range.getBoundingClientRect();
+  let [left, right] = [all.left, all.right];
+  for (let el: Element | null = cell; el; el = el.children.length === 1 ? el.firstElementChild : null) {
+    if (getComputedStyle(el).overflowX === "visible") continue;
+    const box = el.getBoundingClientRect();
+    left = Math.max(left, box.left);
+    right = Math.min(right, box.right);
+  }
+  return new DOMRect(left, all.top, Math.max(0, right - left), all.height);
+};
+const said = (cell: Element) => (cell.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30);
+
 /** Less room than this between two columns' words and they read as one: "$18,890Oct 28, 2026". */
 const COLUMN_GAP = 6;
 /** Words of neighbouring columns with no room between them, once a table: a column to the right beside one to the left. */
 function runTogether(root: Element, at: string): ProbeFinding[] {
-  // Where a cell's words are seen: no further than the box that cuts them off (a long name behind its "…" ends there).
-  const words = (cell: Element) => {
-    const range = document.createRange();
-    range.selectNodeContents(cell);
-    const all = range.getBoundingClientRect();
-    let [left, right] = [all.left, all.right];
-    for (let el: Element | null = cell; el; el = el.children.length === 1 ? el.firstElementChild : null) {
-      if (getComputedStyle(el).overflowX === "visible") continue;
-      const box = el.getBoundingClientRect();
-      left = Math.max(left, box.left);
-      right = Math.min(right, box.right);
-    }
-    return new DOMRect(left, all.top, Math.max(0, right - left), all.height);
-  };
-  const said = (cell: Element) => (cell.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30);
   const out: ProbeFinding[] = [];
   for (const table of [...root.querySelectorAll('table, [role="table"], [role="grid"]')].slice(0, 12)) {
     let found: [Element, Element] | null = null;
@@ -111,6 +112,50 @@ function runTogether(root: Element, at: string): ProbeFinding[] {
         message: `A table's columns run together ${at}: “${said(found[0])}” and “${said(found[1])}” have no room between them. Give every column space on both sides.`,
       });
     }
+  }
+  return out;
+}
+
+/**
+ * Words put somewhere on purpose (a scale's labels) that lie on each other: every other positioned thing may cover what
+ * it likes, but two labels of one scale can't be read there.
+ */
+function labelsOver(root: Element, at: string): ProbeFinding[] {
+  const out: ProbeFinding[] = [];
+  const scales = new Set<Element>();
+  for (const el of [...root.querySelectorAll<HTMLElement>("*")].slice(0, 4000))
+    if (
+      el.parentElement &&
+      !el.children.length &&
+      (el.textContent ?? "").trim() &&
+      getComputedStyle(el).position === "absolute"
+    )
+      scales.add(el.parentElement);
+  for (const scale of scales) {
+    const labels = [...scale.children]
+      .filter((c) => !c.children.length && said(c) && getComputedStyle(c).position === "absolute")
+      .slice(0, 80)
+      .map((c) => ({ text: said(c).slice(0, 30), r: words(c) }))
+      .filter((l) => visible(l.r));
+    let over: [string, string] | null = null;
+    for (const [i, a] of labels.entries()) {
+      const b = labels
+        .slice(i + 1)
+        .find(
+          (b) =>
+            Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 1 &&
+            Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 3,
+        );
+      if (!b) continue;
+      over = [a.text, b.text];
+      break;
+    }
+    if (!over) continue;
+    out.push({
+      kind: "overlap",
+      message: `The labels “${over[0]}” and “${over[1]}” lie on each other ${at}: leave some out when there's no room for them.`,
+    });
+    if (out.length >= 2) break;
   }
   return out;
 }
@@ -173,7 +218,7 @@ export function probe(
     if (out.filter((f) => f.kind === "overlap").length >= 5) break;
   }
 
-  out.push(...runTogether(root, at));
+  out.push(...runTogether(root, at), ...labelsOver(root, at));
 
   // A table's words cut short: "Export to CSV…" on most rows says nothing. By column, once each.
   const cut = new Map<string, { cut: number; rows: number }>();

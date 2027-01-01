@@ -3,6 +3,8 @@
 // have is refused, nothing saved), fixes it, adds a custom part, and answers. The person publishes, never the analyst:
 // what it saves is its owner's draft. A save without its id finds the conversation's dashboard of that title; another
 // conversation can't change it; and a conversation about anything else is never given the tools or the skill.
+
+import { RENDER_WIDTHS } from "@opendash/apps/protocol";
 import {
   checkDefinitions,
   dashboards,
@@ -309,13 +311,13 @@ describe("the analyst builds dashboards", () => {
       const [d] = await s.t.owner<{ revision: string }[]>`
         select revision from app.dashboard_draft where dashboard_id = ${dashboardId}`;
       const revision = d?.revision ?? "";
-      for (const width of [390, 760, 1280]) {
+      for (const width of RENDER_WIDTHS) {
         await s.tenant((tx) =>
           saveRenderCheck(tx, actor, dashboardId, {
             revision,
             width,
             findings: [],
-            ...(width === 760 ? {} : { picture: jpeg }),
+            ...(width === 760 || width === 1000 ? {} : { picture: jpeg }),
           }),
         );
       }
@@ -1023,13 +1025,13 @@ describe("the analyst builds dashboards", () => {
       async () => {
         const [d] = await s.t.owner<{ revision: string }[]>`
           select revision from app.dashboard_draft where dashboard_id = ${made}`;
-        for (const width of [390, 760, 1280])
+        for (const width of RENDER_WIDTHS)
           await s.tenant((tx) =>
             dashboards.saveRenderCheck(tx, { orgId: s.orgId, userId: s.userId }, made, {
               revision: d?.revision ?? "",
               width,
               findings: [],
-              ...(width === 760 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
+              ...(width === 760 || width === 1000 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
             }),
           );
         return step(call("app_check", { dashboard_id: made }));
@@ -1083,14 +1085,14 @@ describe("the analyst builds dashboards", () => {
         const check = await s.tenant((tx) => dashboards.renderCheckOf(tx, actor, made));
         if (check?.look && !check.look.widths.length) {
           const { press } = check.look;
-          for (const width of [390, 760, 1280])
+          for (const width of RENDER_WIDTHS)
             await s.tenant((tx) =>
               dashboards.saveRenderCheck(tx, actor, made, {
                 revision: check.revision,
                 width,
                 findings: press ? [{ kind: "overlap", message: "Its columns run together." }] : [],
                 ...(press ? { press } : {}),
-                ...(width === 760 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
+                ...(width === 760 || width === 1000 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
               }),
             );
           return true;

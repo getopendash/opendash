@@ -430,7 +430,7 @@ export function runSteps(all: RunEventLike[], context: { source: string }): RunS
           steps.push(step);
           byCall.set(callId, step);
         } else if (tool === "app_check") {
-          const step: RunStep = { key: callId, status: "running", label: "Checking it at three widths" };
+          const step: RunStep = { key: callId, status: "running", label: "Checking how it looks and works" };
           steps.push(step);
           byCall.set(callId, step);
         } else if (tool === "dashboard_start") {

@@ -12,7 +12,7 @@
 import { checkDefinition, Definition, isServiceDataset, type Problem } from "@opendash/apps/dashboard";
 import { revisionOf } from "@opendash/apps/dashboard/revision";
 import { hasPage, oversize } from "@opendash/apps/limits";
-import { type Catalog, MAX_PICTURE } from "@opendash/apps/protocol";
+import { type Catalog, MAX_PICTURE, RENDER_WIDTHS } from "@opendash/apps/protocol";
 import { RUNTIME_HASH } from "@opendash/apps/runtime-bundle";
 import { isUuid, sql, type TenantTx, uuidv7 } from "@opendash/db";
 import { dashboardEditableBy, dashboardReadableBy, dashboardShareOf, threadReadableBy } from "../projects/access";
@@ -341,7 +341,7 @@ export async function saveDraft(
 
 /** What the render check found at one width (apps as code): a finding is a kind and its words. */
 export interface RenderFinding {
-  kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "speed";
+  kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "use" | "speed";
   message: string;
 }
 export interface RenderCheck {
@@ -365,12 +365,12 @@ const isJpeg = (data: string) =>
   data.length <= MAX_PICTURE && data.startsWith("/9j/") && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
 /** Whether two asks are for the same screen: the same buttons, or none (the one the App opens on). */
 const samePress = (a: string[] = [], b: string[] = []) => a.length === b.length && a.every((x, i) => x === b[i]);
-const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed", "error", "speed"]);
+const RENDER_KINDS = new Set(["overflow", "overlap", "clipped", "empty", "failed", "error", "use", "speed"]);
 
 /**
  * Keeps what the browser of someone who changes it (its owner, an editor) measured of the draft at one width (the
  * render check): only for the revision the draft holds now (a measurement of an older one is dropped), each finding
- * cut to its kind and 300 characters, at most 20 a width and three widths.
+ * cut to its kind and 300 characters, at most 20 a width and as many widths as an App is measured at.
  *
  * A picture of the page shows the person's data, so it's kept only for the analyst's run that saved this revision, or
  * that asked to see it as it is (askForLook), while that run is working: it's gone once the run has looked
@@ -424,7 +424,7 @@ export async function saveRenderCheck(
   const widths = draft.check?.revision === input.revision ? { ...draft.check.widths } : {};
   const checks = { ...look?.checks };
   const into = input.press?.length ? checks : widths;
-  if (!(String(width) in into) && Object.keys(into).length >= 3) return false;
+  if (!(String(width) in into) && Object.keys(into).length >= RENDER_WIDTHS.length) return false;
   into[String(width)] = entry;
   const wanted = building && draft.run === by?.run && (!look || askedFor);
   const pictures = {

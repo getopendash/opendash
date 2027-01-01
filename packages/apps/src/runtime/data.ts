@@ -153,7 +153,7 @@ export function openingCells(result: Result, query: string, groups: string[], as
 
 type Values = Record<string, string | string[]>;
 /** A grid's condition on one of its columns (checked on the server against the definition). */
-export type Condition = [string, "in" | "contains" | ">=" | "<=" | "<" | "is null", unknown?];
+export type Condition = [string, "=" | "in" | "contains" | ">=" | "<=" | "<" | "is null", unknown?];
 
 /**
  * What the frame asks for (the server's DashboardRequest, without its id): a named query with the filters it takes

@@ -6,6 +6,7 @@
  */
 import { parse, serialize, type DefaultTreeAdapterTypes as Tree, defaultTreeAdapter as tree } from "parse5";
 import ts from "typescript";
+import { CONDITION_OPS } from "../dashboard/bind";
 import type { Definition } from "../dashboard/definition";
 import { SOURCE_ATTRIBUTE } from "../select";
 import { stylesProblems } from "./css";
@@ -107,7 +108,9 @@ export function readPage(files: Record<string, string>): PageParts {
       }
       if (!tree.isElementNode(node)) continue;
       const name = node.tagName.toLowerCase();
-      if (name === "script" || name === "style" || name === "link" || LEFT_OUT.has(name)) {
+      // A drawing's own <title> is what a shape of it says, not the page's name.
+      const named = name === "title" && node.namespaceURI !== "http://www.w3.org/1999/xhtml";
+      if (name === "script" || name === "style" || name === "link" || (LEFT_OUT.has(name) && !named)) {
         if (name === "script") script(node);
         if (name === "style") {
           css.push(textOf(node));
@@ -160,9 +163,21 @@ export function readPage(files: Record<string, string>): PageParts {
   return out;
 }
 
+/** An operator a condition doesn't take, by the one that was meant. */
+const MEANT: Record<string, string> = {
+  "==": "=",
+  "===": "=",
+  eq: "=",
+  is: "=",
+  like: "contains",
+  ilike: "contains",
+  "=<": "<=",
+};
+
 /**
- * What a page's scripts ask `opendash` for, held to the manifest: a query or filter it doesn't have, and the team's
- * work read from a query that declares none (a panel once said so only after someone had taken a ticket).
+ * What a page's scripts ask `opendash` for, held to the manifest: a query or filter it doesn't have, the team's work
+ * read from a query that declares none (a panel once said so only after someone had taken a ticket), and a condition
+ * with an operator the server doesn't take (a month pressed once changed a list's heading and never its rows).
  */
 export function pageCalls(
   files: Record<string, string>,
@@ -215,7 +230,33 @@ export function pageCalls(
       look(f);
       return found;
     };
+    /** Whether it stands in what a query is asked: a page's own data may have a "where" too. */
+    const asked = (n: ts.Node): boolean => {
+      for (let p = n.parent; p; p = p.parent)
+        if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression))
+          return /^(?:query|ask|draw)$/.test(p.expression.name.text);
+      return false;
+    };
     const visit = (n: ts.Node) => {
+      if (ts.isPropertyAssignment(n) && n.name.getText(sf) === "where") {
+        const surely = asked(n);
+        const look = (c: ts.Node) => {
+          const [column, op] = ts.isArrayLiteralExpression(c) ? c.elements : [];
+          if (op && ts.isStringLiteralLike(op) && column && !ts.isArrayLiteralExpression(column)) {
+            if (
+              !(CONDITION_OPS as readonly string[]).includes(op.text) &&
+              (surely || op.text in MEANT || !/\w/.test(op.text))
+            )
+              say(
+                op,
+                `"${op.text}" isn't a condition a query takes: ${MEANT[op.text] ? `write "${MEANT[op.text]}"` : `it's one of ${CONDITION_OPS.map((o) => `"${o}"`).join(", ")}`}.`,
+              );
+            return;
+          }
+          ts.forEachChild(c, look);
+        };
+        look(n.initializer);
+      }
       if (
         ts.isCallExpression(n) &&
         ts.isPropertyAccessExpression(n.expression) &&

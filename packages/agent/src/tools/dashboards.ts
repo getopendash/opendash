@@ -11,6 +11,7 @@
  */
 import { checkParts, describeProblems, oversize, LIMITS as PART_LIMITS } from "@opendash/apps/build";
 import { AppPlan, checkDefinition, OwnDataset, Plan, type Problem } from "@opendash/apps/dashboard";
+import { RENDER_WIDTHS } from "@opendash/apps/protocol";
 import { dashboardEditableBy, dashboards, fenced } from "@opendash/core";
 import { sql } from "@opendash/db";
 import { z } from "zod";
@@ -801,7 +802,7 @@ const NOT_SEEN =
 export const appCheck = defineTool({
   name: "app_check",
   description:
-    "The render check of an App's draft as it stands: what the person's browser measured at a phone's width (390px), beside the analyst (760px) and full width (1280px): the page scrolling sideways, pieces overlapping, text cut off, queries that came back empty or failed, errors; and under `speed`, advice on what makes it slow to show its numbers (queries asked in rounds that wait for each other, a query that takes seconds in the warehouse). Call it after your last save and fix what it finds before you answer. With the App open in their browser it also shows you the page as it looks: call it before anything else when they say of an App that it looks wrong, to see what they see. It measures and pictures the screen the App opens on: an App with tabs or other screens is looked at one by one, with `press`, after its last save. It waits a little for the newest save to be measured; when no one has the App open, it says so.",
+    "The render check of an App's draft as it stands: what the person's browser measured at a phone's width (390px), beside the analyst (760px), in a smaller window (1000px) and full width (1280px): the page scrolling sideways, pieces overlapping, text cut off, queries that came back empty or failed, errors; what it met using the page, one button of each kind pressed and each drawing pointed at: a press that failed or did nothing, a drawing that says nothing; and under `speed`, advice on what makes it slow to show its numbers (queries asked in rounds that wait for each other, a query that takes seconds in the warehouse). Call it after your last save and fix what it finds before you answer. With the App open in their browser it also shows you the page as it looks: call it before anything else when they say of an App that it looks wrong, to see what they see. It measures and pictures the screen the App opens on: an App with tabs or other screens is looked at one by one, with `press`, after its last save. It waits a little for the newest save to be measured; when no one has the App open, it says so.",
   effect: "read",
   time: "slow",
   schema: z.object({
@@ -832,8 +833,8 @@ export const appCheck = defineTool({
       check = kept && press.length ? { ...kept, widths: (asked && kept.look?.checks) || {} } : kept;
       // Every width measured with its answers in: a width measured while they loaded is measured again by the browser.
       const widths = Object.values(check?.widths ?? {});
-      const seen = !asked || (check?.look?.widths.length ?? 0) >= 3;
-      if (seen && widths.length >= 3 && widths.every((w) => !w.unsettled)) break;
+      const seen = !asked || (check?.look?.widths.length ?? 0) >= RENDER_WIDTHS.length;
+      if (seen && widths.length >= RENDER_WIDTHS.length && widths.every((w) => !w.unsettled)) break;
       if (Date.now() - started > CHECK_WAIT_MS) break;
       await new Promise((r) => setTimeout(r, CHECK_EVERY_MS));
     }
@@ -886,7 +887,7 @@ export function renderVerdict(check: dashboards.RenderCheck) {
     ...(w.unsettled ? { unsettled: true } : {}),
     findings: w.findings.filter((f) => f.kind !== "speed").map((f) => f.message),
   }));
-  // How fast its numbers come is the same at every width: said once, not three times. It's advice, never counted as
+  // How fast its numbers come is the same at every width: said once, not at each. It's advice, never counted as
   // found: one round sometimes has to wait (a record picked from a list's first row) and a query sometimes can't be
   // made cheaper, and a finding that can't be fixed would keep the App from ever being clean.
   const speed = [
@@ -899,7 +900,9 @@ export function renderVerdict(check: dashboards.RenderCheck) {
     " Under speed: make it faster where you can and save again; a round that has to wait and a query you can't make cheaper stay, said to the person in words, with no figure.";
   const unsettled = widths.filter((w) => w.unsettled).map((w) => w.width);
   const notes = [
-    ...(widths.length < 3 ? ["Not every width was measured in time: check again after a moment."] : []),
+    ...(widths.length < RENDER_WIDTHS.length
+      ? ["Not every width was measured in time: check again after a moment."]
+      : []),
     ...(unsettled.length
       ? [
           `At ${unsettled.join(", ")}px its answers were still loading when it was measured, so nothing there is known clean yet: call app_check again in a moment.`,
