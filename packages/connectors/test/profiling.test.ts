@@ -232,6 +232,19 @@ describe("joins nobody declared", () => {
     expect(joinCandidates(col("id"), usage, catalog)).toEqual([]);
   });
 
+  it("reads only the columns of tables a column may be named for: a warehouse has thousands of both", () => {
+    const read: string[] = [];
+    const watched = catalog.relations.map((r) => ({
+      ...r,
+      get columns() {
+        read.push(r.name);
+        return r.columns;
+      },
+    }));
+    joinCandidates(col("acct_id"), usage, { ...catalog, relations: watched });
+    expect(new Set(read)).toEqual(new Set(["accounts"]));
+  });
+
   it("keeps the first full match as the join, a smaller one as partial, and checks a key once per sync", async () => {
     const columns = { org_id: { roles: [], sensitivity: "none" } } as unknown as Record<string, ColumnProfile>;
     const checks = newJoinChecks();

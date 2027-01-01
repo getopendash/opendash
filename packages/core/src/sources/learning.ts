@@ -84,14 +84,16 @@ export async function learningChoice(
     where t.org_id = ${orgId} and t.connection_id = ${connectionId} and t.kind in ('table', 'view')
       and t.removed_at is null`);
   // Joins the database declares, from the latest schema read (they aren't kept per column before a profile).
-  const [snapshot] = await tx.execute<{
-    snapshot: { relations: { name: string; foreignKeys: { refSchema: string; refTable: string }[] }[] };
-  }>(sql`
-    select snapshot from app.schema_snapshot where org_id = ${orgId} and connection_id = ${connectionId}
-    order by id desc limit 1`);
-  const declared = new Map(
-    (snapshot?.snapshot.relations ?? []).map((r) => [r.name, r.foreignKeys.map((f) => `${f.refSchema}.${f.refTable}`)]),
-  );
+  // Only the tables that have some: a warehouse's whole schema is large, and ClickHouse declares none.
+  const keyed = await tx.execute<{ name: string; keys: { refSchema: string; refTable: string }[] }>(sql`
+    select r->>'name' as name, r->'foreignKeys' as keys
+    from (
+      select snapshot from app.schema_snapshot where org_id = ${orgId} and connection_id = ${connectionId}
+      order by id desc limit 1
+    ) latest
+    cross join lateral jsonb_array_elements(latest.snapshot->'relations') r
+    where jsonb_array_length(r->'foreignKeys') > 0`);
+  const declared = new Map(keyed.map((r) => [r.name, r.keys.map((f) => `${f.refSchema}.${f.refTable}`)]));
   // The name rules, for tables not learned yet: what a sync would check once both sides are learned.
   const relations = rows.map(
     (r) =>
