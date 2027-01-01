@@ -130,6 +130,10 @@ describe.skipIf(!hasOpenssl)("MySQL TLS", () => {
       rejectUnauthorized: false,
     });
     expect(mysqlSettings(config({ sslMode: "disable" }), "127.0.0.1", "", options).ssl).toBeUndefined();
+    // The server's own key for the password is taken only where SSL was turned off.
+    const takesKey = (sslMode: "disable" | "require" | "verify-full") =>
+      mysqlSettings(config({ sslMode }), "127.0.0.1", "", options).allowPublicKeyRetrieval;
+    expect([takesKey("disable"), takesKey("require"), takesKey("verify-full")]).toEqual([true, false, false]);
   });
 
   it("verify-full: a certificate for the name typed signs in; one for another name never gets the password", async () => {

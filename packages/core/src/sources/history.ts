@@ -12,8 +12,7 @@ import { sql, type TenantTx } from "@opendash/db";
 export const HISTORY_LIMIT = 500;
 
 export type HistoryResult =
-  | { status: "ok"; statements: number; tables: number }
-  | { status: "skipped"; reason: string };
+  { status: "ok"; statements: number; tables: number } | { status: "skipped"; reason: string };
 
 type CatalogRow = { id: string; fq_name: string; kind: "table" | "view" | "column"; parent: string | null };
 

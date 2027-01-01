@@ -14,14 +14,7 @@ import { effectiveLimits, type SourceLimits } from "./limits";
  * learning now (for the first time: learning; again: syncing), a user that can change data, and healthy.
  */
 export type SourceStatus =
-  | "disabled"
-  | "error"
-  | "failing"
-  | "failed"
-  | "learning"
-  | "syncing"
-  | "write_access"
-  | "healthy";
+  "disabled" | "error" | "failing" | "failed" | "learning" | "syncing" | "write_access" | "healthy";
 
 export interface SourceSummary {
   id: string;

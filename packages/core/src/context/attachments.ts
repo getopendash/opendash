@@ -19,15 +19,7 @@ import { imageType, MAX_IMAGE_BYTES } from "./reader";
 import type { VerifiedQuerySpec } from "./verified";
 
 export type AttachmentKind =
-  | "metric"
-  | "dataset"
-  | "guide"
-  | "verified_query"
-  | "skill"
-  | "file"
-  | "image"
-  | "dashboard"
-  | "app_element";
+  "metric" | "dataset" | "guide" | "verified_query" | "skill" | "file" | "image" | "dashboard" | "app_element";
 export interface Attachment {
   kind: AttachmentKind;
   id: string;

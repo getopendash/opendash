@@ -8,8 +8,7 @@ import { and, eq, like, or, sql } from "drizzle-orm";
 import { revokeUserKeys } from "./keys";
 
 export type TwoFactorOff =
-  | { found: false }
-  | { found: true; userId: string; wasOn: boolean; sessions: number; keys: number };
+  { found: false } | { found: true; userId: string; wasOn: boolean; sessions: number; keys: number };
 
 export async function turnOffTwoFactor(db: AuthDatabase, email: string): Promise<TwoFactorOff> {
   return db.db.transaction(async (tx) => {

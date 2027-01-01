@@ -125,8 +125,7 @@ export interface SourceSettingsInput {
 }
 
 export type SettingsTestResult =
-  | { ok: true; testId: string }
-  | { ok: false; errors?: SettingsErrors; message?: string };
+  { ok: true; testId: string } | { ok: false; errors?: SettingsErrors; message?: string };
 
 /** Test new settings or a new password for a source. Nothing changes until they're saved. */
 export async function startSourceUpdateTest(id: string, input: SourceSettingsInput): Promise<SettingsTestResult> {

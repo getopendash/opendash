@@ -127,9 +127,7 @@ function payloadOf(value: unknown): Payload | null {
 }
 
 export type Verified =
-  | { ok: true; license: License }
-  | { ok: true; service: { licensee: string } }
-  | { ok: false; reason: string };
+  { ok: true; license: License } | { ok: true; service: { licensee: string } } | { ok: false; reason: string };
 
 /**
  * Checks a key's form, its signer and signature, and its instance. Its expiry isn't checked here: an instance
