@@ -313,7 +313,7 @@ function compile(
       }
       // No values: nothing is in an empty list (written out, since `in ()` isn't SQL everywhere).
       if (!(f.value as unknown[]).length) return f.op === "in" ? "(1 = 0)" : "(1 = 1)";
-      const inList = b.inList(expr, param(name, f.value as (string | number)[], many));
+      const inList = b.inList(expr, param(name, f.value as (string | number)[], many), many as "strings" | "numbers");
       return f.op === "in" ? inList : `not (${inList})`;
     }
     const op = f.op === "!=" ? "<>" : f.op;

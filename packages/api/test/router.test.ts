@@ -407,6 +407,29 @@ describe("the contract's errors", () => {
     expect(input.safeParse(at).success).toBe(true);
   });
 
+  it("takes one way to say which rows are behind a number: its group, a total's groups, or every one", () => {
+    type Schema = { safeParse(v: unknown): { success: boolean } };
+    const [input] = (contract.dashboards.query as unknown as { "~orpc": { inputSchemas: Schema[] } })["~orpc"]
+      .inputSchemas;
+    if (!input) throw new Error("dashboards.query has no input schema");
+    const takes = (more: object) =>
+      input.safeParse({
+        dashboardId: uuidv7(),
+        revision: "a".repeat(64),
+        requests: [{ id: "1", drill: "q_mix", measure: "paid", ...more }],
+      }).success;
+    const group = { country: "US" };
+    expect([{ group }, { groups: [group, { country: null }] }, { every: true }].map(takes)).toEqual([true, true, true]);
+    expect(
+      [
+        { every: true, groups: [group] },
+        { group, groups: [group] },
+      ].map(takes),
+    ).toEqual([false, false]);
+    const wide = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`c${i}`, 1]));
+    expect(takes({ groups: [wide] })).toBe(false);
+  });
+
   it("refuses a body larger than it reads before anyone is resolved, and reads a small one", async () => {
     const handle = createRpcHandler(deps(), { prefix: "/api/rpc" });
     const post = (body: string) =>

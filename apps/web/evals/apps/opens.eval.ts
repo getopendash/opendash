@@ -233,6 +233,166 @@ test("a row that isn't the answer's opens nothing and says why", async ({ page }
   expect(findings.map((f) => f.message).join("\n")).toContain("one of its own rows");
 });
 
+test.describe("a total the page adds up itself", () => {
+  const MIX = answer({ query: "q_mix" }).columns;
+  const [months, priorities, paid] = MIX.map((c) => c.values) as [string[], string[], number[]];
+  const urgent = priorities.flatMap((p, i) => (p === "urgent" ? [i] : []));
+  const worth = urgent.reduce((n, i) => n + (paid[i] as number), 0);
+  const money = (n: number) => `$${n.toLocaleString("en-US")}`;
+  const draw = (words: string, more = "") =>
+    app(
+      `<p id="t"></p><p id="u"></p><div id="c" style="width:640px;height:200px"></div>`,
+      `opendash.query("q_mix", (q) => { if (q.status !== "ok") return; const urgent = q.rows.filter((r) => r.priority === "urgent"); const sum = (rows) => rows.reduce((n, r) => n + r.paid, 0);
+  $("#t").innerHTML = html\`\${${words}} from the urgent ones\`; ${more} });`,
+    );
+
+  test("opens the rows of every group in it, in words, as a mark and as a point of a chart", async ({ page }) => {
+    const wrong = quiet(page);
+    const desk = await openApp(
+      page,
+      draw(
+        'q.show(urgent, "paid", "money")',
+        `$("#u").innerHTML = html\`<button \${q.opens([...urgent, urgent[0]], "paid", "money")}>Urgent</button> \${q.show([], "paid")}\`;
+  const ps = ["urgent", "high", "normal"], of = (p) => q.rows.filter((r) => r.priority === p);
+  window.chart = opendash.chart($("#c"), { xAxis: { type: "category", data: ps }, yAxis: {}, series: [{ type: "bar", data: ps.map((p) => sum(of(p))) }] }, (p) => q.opens(of(p.name), "paid", "money"));`,
+      ),
+    );
+    const total = {
+      drill: "q_mix",
+      measure: "paid",
+      value: worth,
+      shown: money(worth),
+      label: "Paid, Jul 2026 to Sep 2026, urgent",
+      groups: urgent.map((i) => ({ opened_month: months[i], priority: "urgent" })),
+    };
+    const words = desk.frame.locator("#t [data-od-figure]");
+    await expect(words).toHaveText(money(worth));
+    await words.click();
+    expect(await last(desk, 1)).toMatchObject(total);
+    // The same row twice is added up once, and no rows are nothing.
+    await desk.frame.locator("#u button").click();
+    expect(await last(desk, 2)).toMatchObject(total);
+    await expect(desk.frame.locator("#u")).toHaveText("Urgent 0");
+    const bar = await pointAt(desk, 0, 2000);
+    await page.mouse.click(bar.x, bar.y);
+    expect(await last(desk, 3)).toMatchObject(total);
+    const { findings } = await desk.probe();
+    expect(findings.filter((f) => f.kind === "use" || f.kind === "error")).toEqual([]);
+    expect(wrong).toEqual([]);
+  });
+
+  test("of everything opens everything, whatever order the page put its rows in", async ({ page }) => {
+    const desk = await openApp(
+      page,
+      draw(
+        'q.show(q.rows.reverse(), "paid", "money")',
+        `$("#u").innerHTML = html\`\${q.show(q.rows.slice(2), "paid")}\`;`,
+      ),
+    );
+    const all = paid.reduce((n, x) => n + x, 0);
+    await expect(desk.frame.locator("#t [data-od-figure]")).toHaveText(money(all));
+    await desk.frame.locator("#t [data-od-figure]").click();
+    const open = await last(desk, 1);
+    expect(open).toMatchObject({ drill: "q_mix", value: all, label: "Paid", every: true });
+    expect(open.groups).toBeUndefined();
+    await desk.frame.locator("#u [data-od-figure]").click();
+    // The two the page left out are the last two of the answer.
+    expect((await last(desk, 2)).groups).toHaveLength(paid.length - 2);
+  });
+
+  test("is refused for a row that isn't there", async ({ page }) => {
+    const desk = await openApp(page, draw('q.show([0, 99], "paid")'));
+    await expect(desk.frame.locator("#t")).toHaveText("— from the urgent ones");
+    expect((await desk.probe()).findings.map((f) => f.message).join("\n")).toContain("there's no row 99");
+  });
+
+  test("isn't there for one row that isn't", async ({ page }) => {
+    const desk = await openApp(page, draw('html`${q.show(99, "paid")}<button ${q.opens(99, "paid")}>None</button>`'));
+    await expect(desk.frame.locator("#t")).toContainText("—None from the urgent ones");
+    await expect(desk.frame.locator("#t [data-od-figure]")).toHaveCount(0);
+  });
+
+  test("opens what it was added from, whatever the page does to a column", async ({ page }) => {
+    const desk = await openApp(
+      page,
+      draw('q.show([0, 1], "paid", "money")', 'q.col("paid").reverse(); q.col("priority").reverse();'),
+    );
+    await desk.frame.locator("#t [data-od-figure]").click();
+    const open = await last(desk, 1);
+    expect(open).toMatchObject({ value: (paid[0] as number) + (paid[1] as number) });
+    const [first] = (open.groups ?? []) as { priority: string }[];
+    expect(first?.priority).toBe("urgent");
+  });
+
+  test("isn't guessed from a chart of something else, where a few of its numbers happen to be totals", async ({
+    page,
+  }) => {
+    const desk = await openApp(
+      page,
+      draw(
+        '"Totals"',
+        `const ps = ["urgent", "high", "normal"];
+  opendash.chart($("#c"), { xAxis: { type: "category" }, yAxis: {}, series: [{ type: "bar", data: [...ps.map((p) => sum(q.rows.filter((r) => r.priority === p))), 7, 9, 13, 16, 19, 21, 31] }] });`,
+      ),
+    );
+    expect((await desk.probe()).findings.filter((f) => f.kind === "use")).toEqual([]);
+  });
+
+  test("is named by the check when it opens nothing, and says how to open it", async ({ page }) => {
+    const desk = await openApp(page, draw('opendash.format(sum(urgent), "money")'));
+    const { findings } = await desk.probe();
+    expect(findings.filter((f) => f.kind === "use").map((f) => f.message)).toEqual([
+      expect.stringMatching(/^“\$4,233” opens nothing.*a total of q_mix's rows.*q\.show\(rows, "paid"\)/),
+    ]);
+  });
+
+  test("isn't named when a mark opens it, after the page sorted its rows", async ({ page }) => {
+    const desk = await openApp(
+      page,
+      draw(
+        'opendash.format(sum(urgent), "money")',
+        `q.rows.reverse(); $("#u").innerHTML = html\`<button \${q.opens(urgent, "paid", "money")}>Urgent</button>\`;`,
+      ),
+    );
+    expect((await desk.probe()).findings.filter((f) => f.kind === "use")).toEqual([]);
+  });
+
+  test("is asked for when a chart draws it and its points open nothing", async ({ page }) => {
+    const desk = await openApp(
+      page,
+      draw(
+        '"Totals"',
+        `const ps = ["urgent", "high", "normal"];
+  opendash.chart($("#c"), { xAxis: { type: "category", data: ps }, yAxis: {}, series: [{ type: "bar", data: ps.map((p) => sum(q.rows.filter((r) => r.priority === p))) }] });`,
+      ),
+    );
+    expect((await desk.probe()).findings.filter((f) => f.kind === "use").map((f) => f.message)).toEqual([
+      expect.stringMatching(/^The chart on #c draws totals of q_mix's figures.*the rows each point adds up/),
+    ]);
+  });
+
+  test("is refused for what doesn't add up: averages say why, and draw nothing", async ({ page }) => {
+    const desk = await openApp(page, draw('q.show(urgent, "waited")'));
+    await expect(desk.frame.locator("#t")).toHaveText("— from the urgent ones");
+    const { findings } = await desk.probe();
+    expect(findings.map((f) => f.message).join("\n")).toContain("waited can't be added up over rows");
+  });
+});
+
+test("the check says when an amount of a record was asked to open, and what opens instead", async ({ page }) => {
+  const desk = await openApp(
+    page,
+    app(
+      '<ul id="l"></ul>',
+      'opendash.query("q_all", (q) => { if (q.status === "ok") $("#l").innerHTML = html`${q.rows.slice(0, 5).map((r) => html`<li>${q.show(r, "account")} ${q.show(r, "paid", "money")}</li>`)}`; });',
+    ),
+  );
+  const { findings } = await desk.probe();
+  expect(findings.filter((f) => f.kind === "use").map((f) => f.message)).toEqual([
+    expect.stringMatching(/^q_all lists records, so its paid opens nothing.*query of measures by that record/),
+  ]);
+});
+
 test.describe("the check", () => {
   const PLAIN = `<p id="total"></p><svg id="bars" width="600" height="120" role="img" aria-label="By week"></svg><div id="c" style="width:640px;height:200px"></div>`;
   const script = (marked: boolean) => `

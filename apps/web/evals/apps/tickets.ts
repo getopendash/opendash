@@ -49,6 +49,13 @@ export const manifest: Definition = {
     },
     q_waiting: { source, filters: {}, measures: { waiting: ["count"] } },
     q_week: { source, filters: {}, measures: { tickets: ["count"] }, by: ["opened:week"] },
+    // Two groups a row, and a measure that doesn't add up: what a page totals itself.
+    q_mix: {
+      source,
+      filters: {},
+      measures: { paid: ["sum", "paid"], waited: ["avg", "waiting_days"] },
+      by: ["opened:month", "priority"],
+    },
   },
 } as Definition;
 
@@ -120,6 +127,18 @@ export function answer(ask: { query: string; record?: string | number }): Omit<W
       rowCount: weeks.length,
       total: weeks.length,
     };
+  }
+  if (q === "q_mix") {
+    const groups = ["2026-07-01", "2026-08-01", "2026-09-01"].flatMap((m) =>
+      ["urgent", "high", "normal"].map((p) => [m, p]),
+    );
+    const columns = [
+      { name: "opened_month", kind: "date" as const, values: groups.map(([m]) => m as string) },
+      { name: "priority", kind: "text" as const, values: groups.map(([, p]) => p as string) },
+      { name: "paid", kind: "number" as const, values: groups.map((_, i) => 1000 + i * 137) },
+      { name: "waited", kind: "number" as const, values: groups.map((_, i) => 3 + i) },
+    ];
+    return { ...at, columns, rowCount: groups.length, total: groups.length };
   }
   const names = q === "q_refunds" || q === "q_long" ? NAMES.slice(0, 2) : NAMES;
   const rows = Array.from({ length: q === "q_long" ? 250 : 25 }, (_, i) => row(i)).filter(

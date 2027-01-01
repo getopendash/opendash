@@ -13,6 +13,7 @@ import {
   type Aggregate,
   type ColumnKind,
   GRAINS,
+  GROUPS_CAP,
   type Grain,
   type Grants,
   OPS,
@@ -138,16 +139,15 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
   if (!Array.isArray(filters) || filters.length > MAX_FILTERS) {
     throw new QueryRefused(`\`where\` is a list of at most ${MAX_FILTERS} filters.`);
   }
-  for (const f of filters) {
+  const condition = (f: unknown): string => {
     if (!Array.isArray(f) || f.length < 2) throw new QueryRefused("A filter is [column, operator, value].");
     const [name, op, value] = f as [unknown, unknown, unknown];
     const col = column(name, "The filter column");
     if (typeof op !== "string" || !OPS.includes(op as Op))
       throw new QueryRefused(`There's no operator "${String(op)}".`);
     const expr = ref(col);
-    if (op === "is null" || op === "is not null") {
-      where.push(`${expr} ${op}`);
-    } else if (op === "in" || op === "not in") {
+    if (op === "is null" || op === "is not null") return `${expr} ${op}`;
+    if (op === "in" || op === "not in") {
       if (!Array.isArray(value) || value.length > MAX_LIST) {
         throw new QueryRefused(`"${op}" takes a list of at most ${MAX_LIST} values.`);
       }
@@ -158,29 +158,40 @@ export function compileQuery(request: unknown, grants: Grants, loaded: LoadedCat
         const values = [...new Set(value.map((v) => typed(col, v).value as boolean))];
         const one = values.length === 1 ? `${expr} = ${param(values[0] as boolean, "boolean")}` : null;
         const listed = !values.length ? "(1 = 0)" : values.length > 1 ? `(${expr} is not null)` : (one as string);
-        where.push(op === "in" ? listed : `not (${listed})`);
-        continue;
+        return op === "in" ? listed : `not (${listed})`;
       }
-      if (!value.length) {
-        where.push(op === "in" ? "(1 = 0)" : "(1 = 1)");
-      } else {
-        const values = value.map((v) => typed(col, v).value) as (string | number)[];
-        const list = b.inList(expr, param(values, type === "number" ? "numbers" : "strings"));
-        where.push(op === "in" ? list : `not (${list})`);
-      }
-    } else if (op === "contains") {
+      if (!value.length) return op === "in" ? "(1 = 0)" : "(1 = 1)";
+      const values = value.map((v) => typed(col, v).value) as (string | number)[];
+      const list = b.inList(
+        expr,
+        param(values, type === "number" ? "numbers" : "strings"),
+        type === "number" ? "numbers" : "strings",
+      );
+      return op === "in" ? list : `not (${list})`;
+    }
+    if (op === "contains") {
       if (typeof value !== "string" || !value.trim() || value.length > MAX_TEXT) {
         throw new QueryRefused(`"contains" takes text of at most ${MAX_TEXT} characters.`);
       }
-      where.push(contains(expr, value.trim()));
-    } else {
-      if (value === undefined || value === null || typeof value === "object") {
-        throw new QueryRefused(`"${op}" takes one value.`);
-      }
-      const v = typed(col, value);
-      where.push(`${expr} ${op === "!=" ? "<>" : op} ${param(v.value, v.kind)}`);
+      return contains(expr, value.trim());
     }
-  }
+    if (value === undefined || value === null || typeof value === "object") {
+      throw new QueryRefused(`"${op}" takes one value.`);
+    }
+    const v = typed(col, value);
+    return `${expr} ${op === "!=" ? "<>" : op} ${param(v.value, v.kind)}`;
+  };
+  for (const f of filters) where.push(condition(f));
+  // Some groups' rows only: conditions that hold together, or one way or another.
+  const together = (c: unknown, depth = 0): string => {
+    if (Array.isArray(c)) return condition(c);
+    const [kind, parts] = (isRecord(c) && Object.entries(c)[0]) || [];
+    if ((kind !== "all" && kind !== "any") || !Array.isArray(parts) || !parts.length || parts.length > GROUPS_CAP)
+      throw new QueryRefused("`among` is a filter, or `all` or `any` of a list of them.");
+    if (depth > 12) throw new QueryRefused("`among` goes too deep.");
+    return `(${parts.map((p) => together(p, depth + 1)).join(kind === "all" ? " and " : " or ")})`;
+  };
+  if (request.among !== undefined) where.push(together(request.among));
   if (request.search !== undefined && request.search !== "") {
     const text = request.search;
     if (typeof text !== "string" || text.length > 100)

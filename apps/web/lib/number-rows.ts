@@ -28,7 +28,7 @@ export function rowsRequests(open: OpenRows, ask: RowsAsk): Request[] {
   const base = {
     drill: open.drill,
     filters: open.filters,
-    group: open.group,
+    ...(open.every ? { every: true as const } : open.groups ? { groups: open.groups } : { group: open.group }),
     ...(open.measure !== undefined ? { measure: open.measure } : {}),
     ...(open.record !== undefined ? { record: open.record } : {}),
     ...(open.pin ? { pin: open.pin } : {}),

@@ -50,6 +50,8 @@ import { DateRange, InlineLabels, ValuePicker } from "./controls";
 import {
   type Answer,
   type Ask,
+  addedUp,
+  type Cell,
   type Client,
   type Condition,
   createClient,
@@ -332,6 +334,10 @@ function useReport(id: string, result: NamedResult) {
  */
 interface Pressed {
   group: Record<string, string | number | null>;
+  /** A total: the groups it was added up from. */
+  groups?: Record<string, string | number | null>[] | undefined;
+  /** The total of every group there is. */
+  every?: true;
   label: string;
   asked: Values;
   /** A service's number: the read it was made from. */
@@ -346,11 +352,13 @@ function useOpen(queryId: string) {
   const q = store.definition.queries[queryId];
   // Every number opens its rows: a declared drill, or the columns the dashboard shows of its dataset (the server's).
   return q?.drill || q?.measures
-    ? ({ group, label, asked, pin, measure, value, shown }: Pressed) => {
+    ? ({ group, groups, every, label, asked, pin, measure, value, shown }: Pressed) => {
         const open: OpenRows = {
           drill: queryId,
           filters: asked,
           group,
+          ...(groups ? { groups } : {}),
+          ...(every ? { every } : {}),
           label,
           ...(measure !== undefined ? { measure } : {}),
           ...(value !== undefined ? { value } : {}),
@@ -2102,21 +2110,33 @@ function datasetsOf(of: Traced): { dataset: string; query?: string }[] {
   return [];
 }
 
-/** What pressing a figure of this query opens (the rows behind it), or nothing for one that has none. */
+/**
+ * What pressing a figure of this query opens (the rows behind it), or nothing for one that has none. Several cells are
+ * their total: of one column, and the rows of all their groups. `every`: they're all there are, which nothing narrows.
+ */
 export function useOpenFigure(
   queryId: string,
-): (of: Traced | null | undefined, as?: Format) => { label: string; go(): void } | undefined {
+): (of: Traced | Cell[] | null | undefined, as?: Format, every?: boolean) => { label: string; go(): void } | undefined {
   const open = useOpen(queryId);
   const q = useStore().definition.queries[queryId];
-  return (of, as) => {
-    const target = of?.kind === "cell" ? of.source.open : undefined;
-    if (!open || !q || !target || of?.kind !== "cell") return undefined;
-    const { column } = of.source;
+  return (of, as, every) => {
+    const cells = Array.isArray(of) ? of : of?.kind === "cell" ? [of] : [];
+    const targets = cells.flatMap((c) => c.source.open ?? []);
+    const [cell, target] = [cells[0], targets[0]];
+    if (!open || !q || !cell || !target || targets.length < cells.length) return undefined;
+    const { column } = cell.source;
     // A group's own value (the month over its column) opens the whole group.
     const measure = q.measures && Object.hasOwn(q.measures, column) ? column : undefined;
-    const label = figureLabel(q, target.group, measure);
-    const number = measure ? { measure, value: of.value, shown: format(of.value, as) } : {};
-    return { label, go: () => open({ group: target.group, label, asked: target.asked, pin: target.pin, ...number }) };
+    const groups = every ? [{}] : targets.map((t) => t.group);
+    const label = figureLabel(q, groups, measure);
+    const value = cells.length > 1 ? addedUp(cells) : cell.value;
+    const number = measure ? { measure, value, shown: format(value, as) } : {};
+    const several = every
+      ? { group: {}, every: true as const }
+      : groups.length > 1
+        ? { group: {}, groups }
+        : { group: target.group };
+    return { label, go: () => open({ ...several, label, asked: target.asked, pin: target.pin, ...number }) };
   };
 }
 

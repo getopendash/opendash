@@ -106,6 +106,119 @@ describe("the rows behind a number", () => {
   });
 });
 
+describe("the rows behind a total of several groups", () => {
+  const mixed = () =>
+    Object.assign(sales(), {
+      queries: {
+        ...sales().queries,
+        q_mix: { source, filters: {}, measures: { paid: ["sum", "paid_usd"] }, by: ["issued_at:month", "country"] },
+      },
+    }) as Definition;
+  const month = (m: string, country: string | null) => ({ issued_at_month: m, country });
+  const ask = (more: object) => bindDrill(mixed(), "q_mix", { measure: "paid", ...more }, at);
+  const of = (groups: object[]) => ask({ groups });
+  const mix = () => mixed().queries.q_mix as never;
+  const ADDS = ["paid_usd", "!=", 0];
+  const within = (from: string, to: string) => [
+    ["issued_at", ">=", `${from}T00:00:00.000Z`],
+    ["issued_at", "<", `${to}T00:00:00.000Z`],
+  ];
+
+  it("are one stretch for months in a row, and a list for values", () => {
+    const every = ["2026-08-01", "2026-07-01", "2026-09-01"].flatMap((m) => [month(m, "US"), month(m, "DE")]);
+    expect(of(every)).toMatchObject({
+      where: [ADDS],
+      among: { all: [...within("2026-07-01", "2026-10-01"), ["country", "in", ["US", "DE"]]] },
+    });
+    // One group's stand with the query's own conditions, as they do for a number of one row.
+    expect(of([month("2026-07-01", "US")])).toMatchObject({
+      where: [...within("2026-07-01", "2026-08-01"), ["country", "=", "US"], ADDS],
+    });
+    expect(figureLabel(mix(), every as never, "paid")).toBe("Paid, Jul 2026 to Sep 2026, US or DE");
+  });
+
+  it("keep a month that's missing out, and the rows with no value in", () => {
+    const gap = [month("2026-07-01", null), month("2026-09-01", null)];
+    expect(of(gap)).toMatchObject({
+      where: [ADDS],
+      among: {
+        all: [
+          { any: [{ all: within("2026-07-01", "2026-08-01") }, { all: within("2026-09-01", "2026-10-01") }] },
+          ["country", "is null"],
+        ],
+      },
+    });
+    expect(of([month("2026-07-01", null), month("2026-07-01", "US")]).among).toEqual({
+      all: [
+        ...within("2026-07-01", "2026-08-01"),
+        {
+          any: [
+            ["country", "=", "US"],
+            ["country", "is null"],
+          ],
+        },
+      ],
+    });
+    // Said with the one that has no date, never as one more month.
+    const dated = ["2026-07-01", "2026-08-01", "2026-09-01", null].map((m) => month(m as string, "US"));
+    expect(figureLabel(mix(), dated, "paid")).toBe("Paid, Jul 2026 to Sep 2026 or (none), US");
+  });
+
+  it("are split by what they share when they aren't every combination", () => {
+    // The US in four months, Germany and France in two of them.
+    const some = [
+      ...["2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01"].map((m) => month(m, "US")),
+      ...["2026-07-01", "2026-08-01"].flatMap((m) => [month(m, "DE"), month(m, "FR")]),
+    ];
+    expect(of(some)).toMatchObject({
+      where: [ADDS],
+      among: {
+        all: [
+          {
+            any: [
+              { all: [...within("2026-07-01", "2026-11-01"), ["country", "=", "US"]] },
+              { all: [...within("2026-07-01", "2026-09-01"), ["country", "in", ["DE", "FR"]]] },
+            ].map((x) => ({ all: expect.arrayContaining(x.all) })),
+          },
+        ],
+      },
+    });
+    const two = [month("2026-07-01", "US"), month("2026-08-01", "DE")];
+    expect(figureLabel(mix(), two, "paid")).toBe("Paid, 2 groups");
+    const total = { drill: "q_mix", filters: {}, group: {}, groups: two, measure: "paid" } as never;
+    expect(aboutFigure(mixed(), total).narrowed).toEqual(["Issued at and Country: Jul 2026 and US or Aug 2026 and DE"]);
+  });
+
+  it("are all there are, narrowed by nothing, when the App added up everything", () => {
+    expect(ask({ every: true })).toMatchObject({ where: [ADDS] });
+    expect(ask({ every: true }).among).toBeUndefined();
+    const total = { drill: "q_mix", filters: {}, group: {}, every: true, measure: "paid" } as never;
+    expect(aboutFigure(mixed(), total).narrowed).toEqual([]);
+    expect(figureLabel(mix(), {}, "paid")).toBe("Paid");
+  });
+
+  it("are refused for a group that doesn't say all of itself, and for too many separate ones", () => {
+    expect(() => of([month("2026-07-01", "US"), { country: "US" }])).toThrow(/Say which issued_at_month/);
+    expect(() => of([month("soon", "US")])).toThrow(/takes a date/);
+    expect(() => of([])).toThrow(/too many separate groups/);
+    // Values go in lists a statement takes; separate months of one value each don't.
+    const countries = Array.from({ length: 201 }, (_, i) => month("2026-07-01", `C${i}`));
+    expect(of(countries).among).toEqual({
+      all: [
+        ...within("2026-07-01", "2026-08-01"),
+        {
+          any: [
+            ["country", "in", countries.slice(0, 200).map((g) => g.country)],
+            ["country", "in", ["C200"]],
+          ],
+        },
+      ],
+    });
+    const apart = Array.from({ length: 150 }, (_, i) => month(new Date(Date.UTC(2000, 2 * i, 1)).toISOString(), "US"));
+    expect(() => of(apart)).toThrow(/too many separate groups/);
+  });
+});
+
 describe("a number in words", () => {
   const paid = { drill: "q_month", filters: {}, group: SEPTEMBER, measure: "paid", value: 424581, shown: "$424,581" };
 
