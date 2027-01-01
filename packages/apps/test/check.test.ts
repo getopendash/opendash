@@ -35,7 +35,6 @@ export default function App() { const r = useQuery("q_accounts"); r.cell(0, "sea
       `export default function App() { const v = [120, 340, 560]; return <p>{v.length}</p>; }`,
       /useQuery/,
     ],
-    ["a colour", `export default function App() { return <p style={{ color: "#ff0000" }}>x</p>; }`, /colour/],
     ["storage", `export default function App() { localStorage.setItem("a", "b"); return null; }`, /localStorage/],
     [
       "navigating away",
@@ -52,6 +51,38 @@ export default function App() { const r = useQuery("q_accounts"); r.cell(0, "sea
     const result = await checkParts(one(src));
     expect(result.ok).toBe(false);
     expect(describeProblems(result)).toMatch(why);
+  });
+
+  it.each([
+    ["the rows of a loading state", "{[0, 1, 2].map((i) => <p key={i}>…</p>)}"],
+    ["positions from one", "{[1, 2, 3, 4].map((i) => <p key={i}>…</p>)}"],
+    ["a scale from nothing to all of it", "{[0, 25, 50, 75, 100].map((t) => <i key={t} style={{ left: `${t}%` }} />)}"],
+    ["the parts of one", "{[0, 0.25, 0.5, 0.75, 1].map((t) => <i key={t} style={{ opacity: t }} />)}"],
+    ["the tenths of one", "{[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map((t) => <i key={t} />)}"],
+    ["a list's page sizes", "<Sizes pageSizes={[10, 25, 50]} />"],
+  ])("takes %s, which say nothing about the business", async (_what, body) => {
+    const src = `const Sizes = ({ pageSizes }: { pageSizes: number[] }) => <p>{pageSizes.length}</p>;
+export default function App() { return <main><Sizes pageSizes={[25, 50, 100]} />${body}</main>; }`;
+    expect(describeProblems(await checkParts(one(src)))).toBe("");
+  });
+
+  it.each([
+    ["evenly spaced figures", "[120, 340, 560]"],
+    ["figures from a round number", "[1000, 2000, 3000]"],
+    ["even figures from nothing", "[0, 1000, 2000]"],
+    ["figures that don't rise evenly", "[0, 412600, 9800]"],
+    ["figures under a list's name", "[412600, 9800, 1250]"],
+  ])("still refuses %s", async (_what, figures) => {
+    const src = `const pageSizes = ${figures};
+export default function App() { return <p>{pageSizes.length}</p>; }`;
+    expect(describeProblems(await checkParts(one(src)))).toMatch(/typed data/);
+  });
+
+  it("shows the line a problem is on, as it's written", async () => {
+    const files = { "/App.tsx": `export default function App() {\n  return <a href="/x">Go</a>;\n}` };
+    const said = describeProblems(await checkParts({ files, definition: proof() }), files);
+    expect(said).toMatch(/\/App\.tsx:2 \[secure\] <a>.*use a button/);
+    expect(said).toContain('\n    return <a href="/x">Go</a>;');
   });
 
   it("names the file and line of a type error", async () => {

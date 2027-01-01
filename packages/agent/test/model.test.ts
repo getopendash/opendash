@@ -70,6 +70,21 @@ describe("OpenDash's own runs", () => {
     expect(r.providerOptions).toEqual({ gateway: { disallowPromptTraining: true } });
   });
 
+  it("never use a model that isn't measured yet, but for the golden set, which measures it", async () => {
+    const env = { AI_GATEWAY_API_KEY: "vck_deployment_0000000000000000" };
+    expect(await failure(resolve("gpt-6.1-sol", env))).toBe(
+      "GPT-6.1 Sol isn't offered through OpenDash here: choose another, or ask an admin to offer it in Settings → AI.",
+    );
+    const measuring = createModelResolver({
+      withTenant: s.deps.withTenant,
+      secrets: s.secrets,
+      env,
+      measuring: true,
+    });
+    const r = await measuring({ orgId: s.orgId, runId: "r", modelId: "gpt-6.1-sol", provider: "opendash" });
+    expect(idOf(r)).toBe("openai/gpt-6.1-sol");
+  });
+
   it("fail at once, saying what's missing, or that a model isn't allowed", async () => {
     expect(await failure(resolve("gpt-6.1-sol", DEPLOYMENT))).toBe(
       "OpenDash doesn't offer GPT-6.1 Sol: ask again with another model.",

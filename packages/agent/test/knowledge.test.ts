@@ -237,11 +237,16 @@ describe("OpenDash's own skills", () => {
     const { model, prompts } = scripted([
       step(
         call("ls", { path: "/skills/opendash" }),
-        call("read", { path: "/skills/opendash/app-design/SKILL.md" }),
+        call("read", { path: "/skills/opendash/frontend-design/SKILL.md" }),
         call("read", { path: "/skills/opendash/react-app-craft/SKILL.md" }),
-        call("ls", { path: "/skills/opendash/app-design" }),
-        call("read", { path: "/skills/opendash/app-design/anti-slop.md" }),
+        call("read", { path: "/skills/opendash/analyze/SKILL.md" }),
+        call("read", { path: "/skills/opendash/explore-data/SKILL.md" }),
+        call("read", { path: "/skills/opendash/validate-data/SKILL.md" }),
+        call("read", { path: "/skills/opendash/react-app-craft/example.md" }),
         call("read", { path: "/skills/opendash/build-an-app/services.md" }),
+        call("read", { path: "/skills/opendash/page-craft/SKILL.md" }),
+        call("read", { path: "/skills/opendash/page-craft/example.md" }),
+        call("read", { path: "/skills/opendash/page-craft/example-scripts.md" }),
       ),
       step(
         call("answer", {
@@ -254,22 +259,35 @@ describe("OpenDash's own skills", () => {
     ]);
     await runAttempt(deps(model), { orgId: s.orgId, runId: q.runId }, { workerId: "t" });
     // The list every question gets is as it was: only the skills an analyst may follow on its own.
-    expect(JSON.stringify(prompts[0])).not.toContain("app-design");
+    expect(JSON.stringify(prompts[0])).not.toContain("frontend-design");
+    expect(JSON.stringify(prompts[0])).not.toContain("explore-data");
     expect(JSON.stringify(prompts[0])).not.toContain("react-app-craft");
-    const [ours, design, parts, folder, slop, services] = results(prompts.at(-1) ?? []).map((r) => r.value);
-    expect(ours?.entries).toContain("app-design/");
+    expect(JSON.stringify(prompts[0])).not.toContain("page-craft");
+    const [ours, design, parts, analyze, explore, validate, example, services, page, renewals, scripts] = results(
+      prompts.at(-1) ?? [],
+    ).map((r) => r.value);
+    expect(ours?.entries).toContain("frontend-design/");
     expect(ours?.entries).toContain("react-app-craft/");
     expect(design?.content).toContain('source="opendash"');
-    expect(design?.content).toContain("Whose word wins");
-    // Its references beside it, read when the work needs them.
-    for (const f of ["layout.md", "data.md", "states.md", "interaction.md", "anti-slop.md", "review.md"]) {
-      expect(folder?.entries).toContain(f);
-    }
-    expect(slop?.content).toContain("What makes an App look generated");
+    expect(design?.content).toContain("Approach this as the design lead");
+    // Whole, the last line too: nothing of them is cut off when read.
+    expect(design?.content).toContain("Let each written element do exactly one job.");
+    expect(analyze?.content).toContain("Answer Data Questions");
+    expect(explore?.content).toContain("Profile and Explore a Dataset");
+    expect(validate?.content).toContain("Validate Analysis Before Sharing");
+    expect(example?.content).toContain("no layout and no look on purpose");
     expect(parts?.content).toContain('declare module "@opendash/app"');
     // build-an-app's own reference, at the path the skill names (it read nothing there before).
     expect(services?.error).toBeUndefined();
     expect(String(services?.content ?? "").length).toBeGreaterThan(200);
+    // How a page is written, and one whole, to its last line.
+    expect(page?.content).toContain("declare const opendash");
+    expect(page?.content).toContain("/skills/opendash/page-craft/example.md");
+    expect(renewals?.content).toContain("One idea for colour");
+    expect(renewals?.content).toContain("prefers-reduced-motion");
+    expect(scripts?.content).toContain("A square for each seat");
+    // Each in one read: a page cut off half-way teaches half a page.
+    for (const file of [page, renewals, scripts]) expect(file).not.toHaveProperty("more");
   });
 });
 

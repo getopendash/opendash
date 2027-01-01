@@ -33,6 +33,8 @@ export interface PromptInput {
   rowsShown: number;
   /** The organization's other sources, as `directoryForPrompt` lists them, or empty. */
   otherSources?: string;
+  /** The sources it can't read from here and why, as `apartForPrompt` says it, or empty. */
+  apartSources?: string;
   /** The notes of each other dialect those sources use, once each. */
   otherDialects?: { name: string; notes: string }[];
 }
@@ -111,7 +113,7 @@ The organization's other sources. When a question needs one (its words name data
 
 ${p.otherSources}`
           : ""
-      }`,
+      }${p.apartSources ? `\n\n${p.apartSources}` : ""}`,
     ),
   ];
 }

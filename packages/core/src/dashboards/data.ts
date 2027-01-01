@@ -81,6 +81,11 @@ export type DashboardRequest = { id: string; at?: string; record?: string | numb
       filters?: Values;
       group?: Record<string, string | number | null>;
       page?: number;
+      /** The measure pressed, how its rows are listed, or what they come to in place of them (bindDrill). */
+      measure?: string;
+      sort?: string;
+      search?: string;
+      total?: true;
       /** On a service dataset: the snapshot the number was made from (its rows are those, never a newer read). */
       pin?: string;
     }
@@ -107,7 +112,15 @@ function queryOf(d: Definition, ask: DashboardRequest): string | null {
 
 export type DashboardAnswer =
   /** `periods`: the days its period filter chose (and the days compared with), for a query a period narrows. */
-  | { id: string; status: "ok"; result: WireResult; previous?: WireResult; periods?: Periods }
+  | {
+      id: string;
+      status: "ok";
+      result: WireResult;
+      previous?: WireResult;
+      periods?: Periods;
+      /** The rows behind a number, when a column of them can be searched. */
+      searchable?: true;
+    }
   /** Ask again, with `at`: the bucket it was queued in. */
   | { id: string; status: "queued"; at: string }
   | { id: string; status: "failed"; error: string }
@@ -122,6 +135,8 @@ const limiter = createDashboardLimiter();
 interface Prepared {
   which: "main" | "previous";
   connectionId: string;
+  /** Rows behind a number that can be searched. */
+  searchable?: true;
   compiled: CompiledQuery;
   cacheKey: string;
   /** A query on a service dataset: its rows come from this snapshot, fetched as the owner. */
@@ -285,13 +300,18 @@ async function prepare(
     throw error;
   }
   const grants = grantsOf(definition, connectionId);
-  // The rows behind a number with no drill of its own: the columns it shows (columns the dashboard returns already).
-  if ("drill" in ask && !q.drill && q.measures) {
+  // The rows behind a number: the columns listed (ones the dashboard returns already), searched in those alone.
+  if ("drill" in ask && q.measures) {
     const ds = q.source.dataset;
-    const columns = drillColumnsOf(definition, ask.drill, catalog.catalog[ds]);
+    const columns = q.drill ? [] : drillColumnsOf(definition, ask.drill, catalog.catalog[ds], ask.measure);
     const had = grants.datasets[ds];
-    grants.datasets[ds] = { ...(had ?? {}), columns: [...new Set([...(had?.columns ?? []), ...columns])] };
+    grants.datasets[ds] = {
+      columns: [...new Set([...(had?.columns ?? []), ...columns])],
+      search: true,
+      hideKey: true,
+    };
   }
+  const searchable = "drill" in ask && specs[0]?.spec.select?.some((c) => described?.columns[c]?.search === true);
   const out: Prepared[] = [];
   for (const { which, spec } of specs) {
     let compiled: CompiledQuery;
@@ -318,6 +338,7 @@ async function prepare(
       connectionId,
       compiled,
       cacheKey,
+      ...(searchable ? { searchable: true as const } : {}),
       ...(periods ? { periods } : {}),
       ...(service ? { service } : {}),
     });
@@ -418,6 +439,7 @@ export async function requestDashboardQueries(
         result: main.result,
         ...(previous?.status === "ok" ? { previous: previous.result } : {}),
         ...(prepared[0]?.periods ? { periods: prepared[0].periods } : {}),
+        ...(prepared[0]?.searchable ? { searchable: true as const } : {}),
       });
     } else answers.push({ id: ask.id, status: "queued", at: bucket.toISOString() });
   }

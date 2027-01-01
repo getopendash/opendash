@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, Maximize2, Minimize2, X } from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -35,6 +35,8 @@ export function SidePanel({
   onClose,
   closeLabel = "Close",
   wide = false,
+  full = false,
+  onFull,
   hidden = false,
   animate = false,
   resizeKey,
@@ -52,6 +54,10 @@ export function SidePanel({
   closeLabel?: string;
   /** 640 rather than 420 (on a screen of 1536px or more): SQL, a trace, History. */
   wide?: boolean;
+  /** Over everything else in the box it stands in (which says `relative`): a table read on its own. */
+  full?: boolean;
+  /** Gives it a button for that, where there's a page beside it to cover. */
+  onFull?: (full: boolean) => void;
   /** Closed, though what it holds stays mounted (a conversation still following its run). */
   hidden?: boolean;
   /** Opens, closes and widens smoothly: once someone has opened or closed it (not when a reload brings it back). */
@@ -158,10 +164,12 @@ export function SidePanel({
       aria-label={title}
       data-animate={animate ? "" : undefined}
       style={open ? style : undefined}
-      className={`side-panel fixed inset-0 z-40 flex flex-col bg-surface lg:static lg:z-auto lg:shrink-0 lg:overflow-hidden lg:rounded-sheet lg:border-border ${
-        open
-          ? `lg:ml-sheet-inset lg:border ${width} ${resizeKey ? "lg:relative" : ""}`
-          : "invisible translate-x-full opacity-0 lg:ml-0 lg:w-0 lg:translate-x-0 lg:border-0"
+      className={`side-panel fixed inset-0 z-40 flex flex-col bg-surface lg:shrink-0 lg:overflow-hidden lg:rounded-sheet lg:border-border ${
+        open && full
+          ? "lg:absolute lg:z-20 lg:border"
+          : open
+            ? `lg:z-auto lg:ml-sheet-inset lg:border ${width} ${resizeKey ? "lg:relative" : "lg:static"}`
+            : "invisible translate-x-full opacity-0 lg:static lg:z-auto lg:ml-0 lg:w-0 lg:translate-x-0 lg:border-0"
       }`}
     >
       {resizeKey && open && !wide ? (
@@ -183,7 +191,7 @@ export function SidePanel({
           className="absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-accent/30 focus-visible:bg-accent/40 focus-visible:outline-none lg:block"
         />
       ) : null}
-      <div className={`flex min-h-0 w-full flex-1 flex-col lg:shrink-0 ${width}`} style={style}>
+      <div className={`flex min-h-0 w-full flex-1 flex-col ${full ? "" : `lg:shrink-0 ${width}`}`} style={style}>
         <header className="flex h-12 shrink-0 items-center gap-1 border-b border-separator pr-2 pl-3">
           {back ? (
             <>
@@ -199,6 +207,22 @@ export function SidePanel({
             {subtitle ? `· ${subtitle}` : ""}
           </span>
           {actions}
+          {onFull ? (
+            <Button
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              className="hidden lg:flex"
+              aria-label={full ? "Back beside the page" : "Show over the page"}
+              onPress={() => onFull(!full)}
+            >
+              {full ? (
+                <Minimize2 className="size-4 text-muted" aria-hidden />
+              ) : (
+                <Maximize2 className="size-4 text-muted" aria-hidden />
+              )}
+            </Button>
+          ) : null}
           <Button isIconOnly size="sm" variant="ghost" aria-label={closeLabel} onPress={onClose}>
             <X className="size-4 text-muted" aria-hidden />
           </Button>

@@ -2,6 +2,7 @@
 
 import { AlertDialog, Button, toast } from "@heroui/react";
 import { type DashboardPage, isDefinedError } from "@opendash/api/client";
+import { human } from "@opendash/apps/dashboard/figure";
 import {
   DASHBOARD_TOOLS,
   type DashboardState,
@@ -9,14 +10,13 @@ import {
   FRAME_METHODS,
   type FrameMark,
   HOST_METHODS,
+  MAX_COPY,
   type OpenRows,
   type Probed,
   type Readiness,
   type RowAction,
   type SectionAction,
-  type WireResult,
 } from "@opendash/apps/protocol";
-import { csvCell } from "@opendash/core/csv";
 import { SidePanel } from "@opendash/ui";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,7 +24,10 @@ import { MAX_ATTACHED } from "@/components/ask/attach-picker";
 import { usePanelIfAny } from "@/components/panel/panel-context";
 import { api } from "@/lib/api";
 import { pickedSelection, selectionGate } from "@/lib/app-selection";
+import { copyable, pressedIn } from "@/lib/copying";
+import { type FrameCall, readOnly } from "@/lib/frame-calls";
 import { clearSettled, markSettled, openCount, openMs } from "./app-settled";
+import { RowsList } from "./rows-list";
 import { setPicking, usePicking } from "./select-mode";
 
 type Filters = Record<string, { kind?: string; default?: string | string[] }>;
@@ -80,6 +83,8 @@ const SETTLE_QUIET_MS = 1_000;
  * app_check stops waiting (twenty-five).
  */
 const SETTLE_ANYWAY_MS = 6_000;
+/** The App and the rows of a number stand side by side from this width on. */
+const ROOM_FOR_ROWS = 840;
 /** How long the line that logs an open may take. */
 const OPENED_MS = 10_000;
 
@@ -131,10 +136,10 @@ export function DashboardHost({
   /**
    * The render check (apps as code): this frame is a hidden copy at a fixed width that only answers its frame's data
    * and, once it's loaded, asks it to measure itself; what it found goes to `onProbed`, which says (true) when to
-   * measure again (its answers were still loading). Nothing else it says is acted on (no address, no panels, no
-   * actions).
+   * measure again (its answers were still loading). With `press`, it opens the screen those buttons lead to first.
+   * Nothing else it says is acted on (no address, no panels, no actions).
    */
-  probe?: { onProbed(probed: Probed): boolean };
+  probe?: { onProbed(probed: Probed): boolean; press?: string[] };
 }) {
   const panel = usePanelIfAny();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -156,6 +161,17 @@ export function DashboardHost({
   });
   const logged = useRef(false);
   const [rows, setRows] = useState<OpenRows | null>(null);
+  const [fullRows, setFullRows] = useState(false);
+  // Beside the Ask panel on a laptop there's no room for the App and its rows both: the rows stand over it.
+  const box = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => setNarrow(el.clientWidth < ROOM_FOR_ROWS));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   // A row's action being confirmed: what the server would send (its ticket), then how it went.
   const [acting, setActingState] = useState<ActingState | null>(null);
   const setActing = setActingState;
@@ -259,10 +275,52 @@ export function DashboardHost({
       const m = e.data as { jsonrpc?: string; id?: number; method?: string; params?: unknown };
       if (m?.jsonrpc !== "2.0") return;
       if (m.method === FRAME_METHODS.call && typeof m.id === "number") {
-        const call = m.params as {
-          name?: string;
-          arguments?: { revision?: string; requests?: unknown[]; retry?: boolean };
-        };
+        const asked = (m.params ?? {}) as FrameCall;
+        // A hidden copy that only measures the page reads, and does nothing else.
+        const call = probeRef.current ? readOnly(asked) : asked;
+        if (!call) {
+          post({ jsonrpc: "2.0", id: m.id, error: { message: "This copy only reads." } });
+          return;
+        }
+        if (call.name === DASHBOARD_TOOLS.copy) {
+          const given = call.arguments?.text;
+          const { text, said: words } = copyable(typeof given === "string" && given.length <= MAX_COPY ? given : "");
+          if (!text) {
+            post({ jsonrpc: "2.0", id: m.id, error: { message: "There's no text to copy." } });
+            return;
+          }
+          const copy = async () => {
+            await navigator.clipboard.writeText(text);
+            toast.success(`Copied ${words}`);
+            post({ jsonrpc: "2.0", id: m.id, result: null });
+          };
+          try {
+            // Without a press in the App itself, its code asked on its own.
+            if (!pressedIn(frame.current)) throw new Error("No press.");
+            await copy();
+          } catch {
+            // Safari takes a press on this very page alone: then one here does it, with what's copied in sight.
+            const refuse = () => post({ jsonrpc: "2.0", id: m.id, error: { message: "It wasn't copied." } });
+            let pressed = false;
+            const asked = toast(`Copy ${words}?`, {
+              actionProps: {
+                children: "Copy",
+                onPress: () => {
+                  pressed = true;
+                  copy().catch(() => {
+                    refuse();
+                    toast.danger("It couldn't be copied.");
+                  });
+                  toast.close(asked);
+                },
+              },
+              onClose: () => {
+                if (!pressed) refuse();
+              },
+            });
+          }
+          return;
+        }
         // A worked-in list's records: read, or one changed, under the revision this page sent.
         if (call.name === DASHBOARD_TOOLS.work && call.arguments?.revision === draw.revision) {
           const a = call.arguments as {
@@ -284,7 +342,13 @@ export function DashboardHost({
               ...(typeof a.snapshot === "string" ? { snapshot: a.snapshot } : {}),
               ...(typeof a.history === "string" && a.history.length <= 200 ? { history: a.history } : {}),
             });
-            post({ jsonrpc: "2.0", id: m.id, result });
+            // A hidden copy is measured and photographed for the analyst: it shows the App's own buttons, never what
+            // colleagues wrote on a record or who they are.
+            post({
+              jsonrpc: "2.0",
+              id: m.id,
+              result: probeRef.current ? { ...result, work: [], people: [], me: null, history: [] } : result,
+            });
           } catch (error) {
             post({
               jsonrpc: "2.0",
@@ -385,14 +449,16 @@ export function DashboardHost({
       }
       if (m.method === FRAME_METHODS.mark && (m.params as { name?: string })?.name === "loaded") {
         send();
-        if (probeRef.current) post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: {} });
+        if (probeRef.current) {
+          post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: { press: probeRef.current.press ?? [] } });
+        }
         // A frame that loaded again while picking is told again.
         if (pickingRef.current) post({ jsonrpc: "2.0", method: HOST_METHODS.pick, params: { on: true } });
       }
       if (probeRef.current) {
         // Measured before its answers came in: measured again (the frame waits for them once more).
         if (m.method === FRAME_METHODS.probed && probeRef.current.onProbed(m.params as Probed)) {
-          post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: {} });
+          post({ jsonrpc: "2.0", method: HOST_METHODS.probe, params: { press: probeRef.current.press ?? [] } });
         }
         return;
       }
@@ -494,7 +560,7 @@ export function DashboardHost({
     return out;
   }, {});
   return (
-    <div className="flex min-h-0 flex-1">
+    <div ref={box} className="relative flex min-h-0 flex-1">
       <div
         className={`relative min-h-0 min-w-0 flex-1 ${picking ? "outline-2 -outline-offset-2 outline-accent" : ""}`}
         data-od-revision={draw.revision}
@@ -575,18 +641,31 @@ export function DashboardHost({
         }}
       />
       {rows ? (
-        <SidePanel title="Rows" subtitle={rows.label} onClose={() => setRows(null)} wide>
+        <SidePanel
+          title={rows.label}
+          onClose={() => setRows(null)}
+          wide
+          full={fullRows || narrow}
+          onFull={narrow ? undefined : setFullRows}
+        >
           <RowsList
             key={JSON.stringify(rows)}
             dashboardId={dashboard.id}
-            revision={draw.revision}
+            definition={draw.definition as Parameters<typeof RowsList>[0]["definition"]}
+            draw={draw}
             open={rows}
-            onAsk={(n) =>
+            onAsk={(about) => {
+              // What's asked is seen beside the App, which the list would cover.
+              setFullRows(false);
+              const number = `“${rows.label}”${rows.shown ? ` (${rows.shown})` : ""}`;
               panel?.show({
                 threadId: dashboard.mine ? (dashboard.threadId ?? null) : null,
-                text: `About the ${n} rows behind “${rows.label}” on the ${dashboard.title} dashboard (${rowsWords(rows)}): `,
-              })
-            }
+                text:
+                  about === "explain"
+                    ? `Explain ${number} on the ${dashboard.title} dashboard (${rowsWords(rows)}): what it's made of, how it compares with what's usual, and what stands out in its rows.`
+                    : `About the ${about.rows} rows behind ${number}${about.search ? ` with “${about.search}” in them` : ""} on the ${dashboard.title} dashboard (${rowsWords(rows)}): `,
+              });
+            }}
           />
         </SidePanel>
       ) : null}
@@ -695,29 +774,17 @@ function ActionDialog({
   );
 }
 
-const time = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const day = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
-const human = (name: string) => name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
-/** A cell as the frame shows it: dates as UTC days, amounts grouped, a key as it is. */
-function cellText(v: number | string | null | undefined, kind: string, key: boolean): string {
-  if (v === null || v === undefined || v === "") return "—";
-  if (kind === "date") {
-    const d = new Date(String(v));
-    return Number.isNaN(d.getTime()) ? String(v) : day.format(d);
-  }
-  return kind === "number" && !key ? Number(v).toLocaleString("en-US") : String(v);
-}
-
-/** The rows behind a number: its drill query under the same filters, narrowed to its group, asked until they land. */
 /** Which rows a sheet holds, in words the analyst can read them again by: its query, its group and its filters. */
 function rowsWords(open: OpenRows): string {
-  const said = (v: unknown) => (Array.isArray(v) ? v.join(" or ") : String(v));
+  // A day without its first second.
+  const said = (v: unknown): string =>
+    Array.isArray(v) ? v.map(said).join(" or ") : String(v).replace(/T00:00:00(\.0+)?Z$/, "");
   const group = Object.entries(open.group).map(([k, v]) => `${human(k)} ${v === null ? "empty" : said(v)}`);
   const filters = Object.entries(open.filters)
     .filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== "" && v !== undefined))
     .map(([k, v]) => `${k} ${said(v)}`);
   return [
-    `the rows of ${open.drill}`,
+    `the rows of ${open.drill}${open.measure ? `, its ${open.measure},` : ""}`,
     group.length ? `where ${group.join(", ")}` : null,
     filters.length ? `under ${filters.join(", ")}` : null,
     open.record !== undefined ? `for record ${open.record}` : null,
@@ -725,226 +792,4 @@ function rowsWords(open: OpenRows): string {
     .filter(Boolean)
     .join(" ")
     .slice(0, 400);
-}
-
-/** One page of the rows behind a number, asked until it lands (a queued answer is asked again). */
-async function readRows(
-  dashboardId: string,
-  revision: string,
-  open: OpenRows,
-  page: number,
-): Promise<{ result?: WireResult; error?: string }> {
-  let at: string | undefined;
-  for (let tries = 0; tries < 40; tries++) {
-    const [a] = await api.dashboards.query({
-      dashboardId,
-      revision,
-      requests: [
-        {
-          id: "rows",
-          drill: open.drill,
-          filters: open.filters,
-          group: open.group,
-          page,
-          ...(open.record !== undefined ? { record: open.record } : {}),
-          ...(open.pin ? { pin: open.pin } : {}),
-          ...(at ? { at } : {}),
-        },
-      ],
-    });
-    if (!a) return { error: "It didn't answer." };
-    if (a.status === "ok") return { result: a.result };
-    if (a.status === "failed") return { error: a.error };
-    if (a.status === "queued") at = a.at;
-    await new Promise((r) => setTimeout(r, Math.min(2_000, 300 * 1.5 ** tries)));
-  }
-  return { error: "It took too long: try again." };
-}
-
-/** The most rows a CSV holds. */
-const CSV_ROWS = 5_000;
-
-function RowsList({
-  dashboardId,
-  revision,
-  open,
-  onAsk,
-}: {
-  dashboardId: string;
-  revision: string;
-  open: OpenRows;
-  /** Asks about these rows, in the Ask panel. */
-  onAsk: (count: number) => void;
-}) {
-  const [downloading, setDownloading] = useState(false);
-  const [page, setPage] = useState(0);
-  const [answer, setAnswer] = useState<{ result?: WireResult; error?: string } | null>(null);
-  useEffect(() => {
-    let stopped = false;
-    let at: string | undefined;
-    setAnswer(null);
-    const ask = async (tries: number) => {
-      try {
-        const [a] = await api.dashboards.query({
-          dashboardId,
-          revision,
-          requests: [
-            {
-              id: "rows",
-              drill: open.drill,
-              filters: open.filters,
-              group: open.group,
-              page,
-              ...(open.record !== undefined ? { record: open.record } : {}),
-              ...(open.pin ? { pin: open.pin } : {}),
-              ...(at ? { at } : {}),
-            },
-          ],
-        });
-        if (stopped || !a) return;
-        // A page past the last (fewer rows now): back to the first.
-        if (a.status === "ok" && a.result.pastEnd && page > 0) setPage(0);
-        else if (a.status === "ok") setAnswer({ result: a.result });
-        else if (a.status === "failed") setAnswer({ error: a.error });
-        else {
-          if (a.status === "queued") at = a.at;
-          setTimeout(() => void ask(tries + 1), Math.min(2_000, 300 * 1.5 ** tries));
-        }
-      } catch (error) {
-        if (!stopped) setAnswer({ error: error instanceof Error ? error.message : "It failed." });
-      }
-    };
-    void ask(0);
-    return () => {
-      stopped = true;
-    };
-  }, [dashboardId, revision, open, page]);
-  const r = answer?.result;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-6">
-      <p className="text-small text-muted">
-        The rows under this number's filters{Object.keys(open.group).length ? " and its group" : ""}.{" "}
-        {open.note ?? "They add up to the number."}
-      </p>
-      {answer?.error ? <p className="text-body text-danger">{answer.error}</p> : null}
-      {!answer ? <p className="text-body text-muted">Reading the rows…</p> : null}
-      {r ? (
-        <>
-          <div className="overflow-x-auto rounded-xl border border-border">
-            <table className="w-full text-small">
-              <thead>
-                <tr className="border-b border-border text-left text-muted">
-                  {r.columns.map((c) => (
-                    <th
-                      key={c.name}
-                      className={`whitespace-nowrap px-3 py-2 font-medium ${c.kind === "number" && c.name !== r.key ? "text-right" : ""}`}
-                    >
-                      {human(c.name)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {Array.from({ length: r.rowCount }, (_, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: rows have no key of their own here
-                  <tr key={i} className="border-b border-border last:border-0">
-                    {r.columns.map((c) => (
-                      <td
-                        key={c.name}
-                        className={`whitespace-nowrap px-3 py-1.5 ${c.kind === "number" && c.name !== r.key ? "text-right tabular-nums" : ""}`}
-                      >
-                        {cellText(c.values[i], c.kind, c.name === r.key)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex items-center justify-between text-small text-muted">
-            <span>{r.total ? `${page * 50 + 1}–${page * 50 + r.rowCount} of ${r.total}` : "No rows."}</span>
-            <span className="flex gap-1">
-              <Button size="sm" variant="ghost" isDisabled={page === 0} onPress={() => setPage(page - 1)}>
-                Previous
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                isDisabled={(page + 1) * 50 >= r.total}
-                onPress={() => setPage(page + 1)}
-              >
-                Next
-              </Button>
-            </span>
-          </div>
-          {r.total ? (
-            // Where they came from, and what to do with them.
-            <div className="flex flex-col gap-2 border-t border-border pt-3">
-              <p className="text-small text-muted">
-                {r.service
-                  ? `From ${r.service.name}${r.service.scope === "personal" ? ", read as you" : ""} · read ${time.format(new Date(r.service.fetchedAt))}`
-                  : `From ${human(r.dataset)} · read ${time.format(new Date(r.asOf))}`}
-              </p>
-              <span className="flex flex-wrap gap-2">
-                <Button size="sm" onPress={() => onAsk(r.total)}>
-                  Ask about {r.total === 1 ? "this row" : `these ${r.total.toLocaleString("en-US")}`}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  isPending={downloading}
-                  onPress={() => {
-                    setDownloading(true);
-                    void (async () => {
-                      try {
-                        const pages: WireResult[] = [r];
-                        for (let p = 1; p * 50 < Math.min(r.total, CSV_ROWS); p++) {
-                          const got = await readRows(dashboardId, revision, open, p);
-                          if (!got.result) throw new Error(got.error ?? "A page didn't load.");
-                          pages.push(got.result);
-                        }
-                        // The first page is the one on screen when it's page 0; otherwise read it too.
-                        if (page !== 0) {
-                          const first = await readRows(dashboardId, revision, open, 0);
-                          if (!first.result) throw new Error(first.error ?? "A page didn't load.");
-                          pages[0] = first.result;
-                        }
-                        const head = r.columns.map((c) => csvCell(human(c.name))).join(",");
-                        const lines = pages.flatMap((pg) =>
-                          Array.from({ length: pg.rowCount }, (_, i) =>
-                            pg.columns.map((c) => csvCell(c.values[i] as number | string | null)).join(","),
-                          ),
-                        );
-                        const blob = new Blob([`${head}\n${lines.slice(0, CSV_ROWS).join("\n")}\n`], {
-                          type: "text/csv;charset=utf-8",
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const link = document.createElement("a");
-                        link.href = url;
-                        link.download = `${
-                          open.label
-                            .replace(/[^\p{L}\p{N} ,._-]+/gu, " ")
-                            .trim()
-                            .slice(0, 80) || "rows"
-                        }.csv`;
-                        link.click();
-                        URL.revokeObjectURL(url);
-                        if (r.total > CSV_ROWS) toast(`The first ${CSV_ROWS.toLocaleString("en-US")} rows were saved.`);
-                      } catch (e) {
-                        toast.danger(e instanceof Error ? e.message : "It couldn't be saved.");
-                      } finally {
-                        setDownloading(false);
-                      }
-                    })();
-                  }}
-                >
-                  Download CSV
-                </Button>
-              </span>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-    </div>
-  );
 }

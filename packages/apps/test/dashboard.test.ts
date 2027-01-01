@@ -566,6 +566,7 @@ describe("a filtered workflow", () => {
           ["plan", "in", ["Growth"]],
           ["mrr", ">=", 100],
           ["name", "contains", "acme"],
+          ["plan", "=", "Growth"],
         ],
       },
       at,
@@ -576,12 +577,15 @@ describe("a filtered workflow", () => {
         ["plan", "in", ["Growth"]],
         ["mrr", ">=", 100],
         ["name", "contains", "acme"],
+        ["plan", "=", "Growth"],
       ]),
     );
     for (const [ask, why] of [
       [{ pageSize: 30 }, /doesn't page by 30/],
       [{ where: [["email", "in", ["a"]]] }, /doesn't list email/],
-      [{ where: [["mrr", "like", "x"]] }, /isn't a condition/],
+      [{ where: [["mrr", "like", "x"]] }, /isn't a condition here. It's one of =, in, /],
+      [{ where: [["plan", "=", ["Growth"]]] }, /"=" takes one value/],
+      [{ where: [["mrr", "=", Number.NaN]] }, /"=" takes one value/],
       [{ where: [["mrr", ">=", "lots"]] }, /number or a date/],
       [{ where: Array.from({ length: 9 }, () => ["mrr", ">=", 1]) }, /At most 8/],
     ] as const) {

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Renewals</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <p id="ahead"></p>
+    <div class="find">
+      <input id="find" type="search" placeholder="Find a customer" aria-label="Find a customer" autocomplete="off">
+      <ul id="found" hidden></ul>
+    </div>
+  </header>
+
+  <div id="year" tabindex="0" role="slider" aria-label="Every renewal, by date" aria-valuemin="1" aria-valuenow="1"></div>
+  <div id="moods"></div>
+
+  <main id="customer">
+    <div class="who">
+      <p id="when">Loading every renewal of the next twelve months</p>
+      <h1 id="name">Renewals</h1>
+      <p id="say"></p>
+      <div id="hold"></div>
+      <div id="note" hidden>
+        <input type="text" placeholder="Leave a note for the team" aria-label="Note" maxlength="300">
+        <button type="button">Save note</button>
+      </div>
+    </div>
+    <figure>
+      <div id="seats"></div>
+      <figcaption id="key"></figcaption>
+    </figure>
+  </main>
+
+  <section>
+    <h3>Before they decide</h3>
+    <ol id="next"></ol>
+  </section>
+
+  <div class="past">
+    <section>
+      <h3>Their time with us</h3>
+      <div id="story"></div>
+    </section>
+    <section>
+      <h3>Worth knowing</h3>
+      <dl id="facts"></dl>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

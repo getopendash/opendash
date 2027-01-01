@@ -190,6 +190,45 @@ describe("a provider's calls", () => {
     }
   });
 
+  it("think at the level chosen on Sonnet and Opus 5.6, and leave thinking that no longer holds out, not the call", async () => {
+    const vertex = {
+      project: "acme-analytics",
+      location: "global",
+      serviceAccount: { client_email: "opendash@acme-analytics.iam.gserviceaccount.com", private_key: "PRIVATE KEY" },
+    };
+    const routes: [Endpoint, (id: string) => string][] = [
+      [{ route: "anthropic", credentials: { apiKey: KEY } }, (id) => id],
+      [
+        { route: "bedrock", credentials: { region: "us-east-1", apiKey: "ABSK-given-bedrock-api-key-0000" } },
+        (id) => `us.anthropic.${id}`,
+      ],
+      [{ route: "vertex", credentials: vertex }, (id) => id],
+    ];
+    for (const id of ["claude-sonnet-5-6", "claude-opus-5-6"]) {
+      const model = catalogModel(id) as (typeof CATALOG)[number];
+      for (const [endpoint, listed] of routes) {
+        const { fetch, seen } = recorder();
+        const { reasoning, providerOptions } = callOptions(endpoint.route, model, "high");
+        await generateText({
+          model: languageModel(endpoint, "anthropic", listed(id), fetch),
+          reasoning,
+          providerOptions: providerOptions as never,
+          prompt: "Hi",
+          maxRetries: 0,
+        }).catch(() => null);
+        // Summarized, or a person sees nothing of it; a block whose start changed is dropped by the API, never a 400.
+        expect(seen[0]?.body, `${id} on ${endpoint.route}`).toMatchObject({
+          thinking: {
+            type: "adaptive",
+            display: "summarized",
+            block_binding: { prefix_mismatch_behavior: "drop_block" },
+          },
+          output_config: { effort: "high" },
+        });
+      }
+    }
+  });
+
   it("refuse a blank credential before any SDK can look for one", () => {
     expect(() =>
       languageModel({ route: "anthropic", credentials: { apiKey: " " } }, "anthropic", "claude-haiku-5-5", fetch),

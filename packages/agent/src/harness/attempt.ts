@@ -5,7 +5,7 @@
  */
 import { type ClaimedRun, FenceLost } from "@opendash/core";
 import type { ModelMessage, SystemModelMessage } from "ai";
-import type { AgentTool, RunState, ToolContext } from "../tools/types";
+import type { AgentTool, RunState, ToolContext, ToolResult } from "../tools/types";
 import type { AgentBudget, AgentDefinition, PreparedRun } from "./agent";
 import type { AgentDeps } from "./deps";
 import type { Limits } from "./limits";
@@ -71,14 +71,28 @@ export interface AttemptScope {
   returned: number;
   /** Calls whose input code repaired before they ran (repair.ts), by call id: what it fixed. */
   repaired: Map<string, Repair[]>;
+  /** Pictures the tools of the last step gave (tools/types.ts), sent before the next call, then only in its messages. */
+  pictures: NonNullable<ToolResult["pictures"]>;
   /** Model calls in a row whose every tool call was malformed. */
   malformed: number;
   /** Model calls this run has made, across its passes and attempts: its step budget is the run's. */
   steps: number;
   /** The run's step count when it was nudged, after which only a few more are left; null before. */
   nudgedAt: number | null;
+  /** The tools that ran in this run, its earlier attempts' too. */
+  ran: Set<string>;
+  /** What the last call sent, in tokens. */
+  sent: number;
+  /** What the call under way has written so far, in characters; nothing once it has ended (commit.ts). */
+  written: number;
   started: number;
   log: (msg: string, fields?: Record<string, unknown>) => void;
+  /** Whether the model's thinking is bound to what came before it (Claude's), so what changed leaves it out. */
+  bound: boolean;
+  /** The fingerprint of what every call starts with, the system prompt and the tools (thinking.ts). */
+  start: string;
+  /** The fingerprint of all the last step sent: what the model's turn came after, kept with its thinking. */
+  sentAt: string;
   /** The messages the last step sent, before cache points: a fold shows as a prefix that changed (cache.ts). */
   lastSent?: ModelMessage[];
   /** Why this step's prefix differs from the last one's, when it does: what a cache miss is put down to. */

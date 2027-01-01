@@ -20,13 +20,15 @@ import {
   VisualMapContinuousComponent,
 } from "echarts/components";
 import * as echarts from "echarts/core";
+import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FRAME_METHODS, MAX_OFFSET } from "../protocol";
 import { notify } from "./bridge";
-import type { Drawn, Option, Theme } from "./charts";
+import type { Drawn, Option, Picked, Theme } from "./charts";
 import { InlineLabels } from "./controls";
 import type { Result } from "./data";
+import { byKeyboard, onPoint, type Point } from "./press";
 import { type Format, format } from "./values";
 
 echarts.use([
@@ -47,6 +49,8 @@ echarts.use([
   LegendComponent,
   TooltipComponent,
   VisualMapContinuousComponent,
+  // A chart full of names asks for this to drop the ones that would overlap; without it, it's ignored in silence.
+  LabelLayout,
   CanvasRenderer,
 ]);
 
@@ -145,6 +149,23 @@ export function readTheme(): Theme {
 
 export { useThemeKey };
 
+/**
+ * Fits a chart to its box. One still moving is brought to its end first: resized half-way, a treemap's tiles carry on
+ * to where they belonged before and end up over each other.
+ */
+function resizeTo(chart: echarts.ECharts, box: ResizeObserverEntry | undefined) {
+  const size = box?.contentRect;
+  // An observer speaks up once as it starts: nothing to fit, and the chart's entrance goes on.
+  if (size && Math.round(size.width) === chart.getWidth() && Math.round(size.height) === chart.getHeight()) return;
+  const moving: { stopAnimation(scope?: string, toEnd?: boolean): unknown }[] = [];
+  // Not what goes round for as long as it's shown, such as a chart's own "loading".
+  chart.getZr().storage.traverse((el) => {
+    if (el.animators.length && !el.animators.some((a) => a.getLoop())) moving.push(el);
+  });
+  for (const el of moving) el.stopAnimation(undefined, true);
+  chart.resize();
+}
+
 /** One ECharts canvas: drawn again whenever its option changes, resized with its box. */
 function Canvas({
   option,
@@ -167,7 +188,7 @@ function Canvas({
     const c = echarts.init(el.current, undefined, { renderer: "canvas" });
     chart.current = c;
     onReady(c);
-    const ro = new ResizeObserver(() => c.resize());
+    const ro = new ResizeObserver(([box]) => resizeTo(c, box));
     ro.observe(el.current);
     return () => {
       ro.disconnect();
@@ -180,10 +201,7 @@ function Canvas({
   }, [option]);
   useEffect(() => {
     const c = chart.current;
-    if (!c) return;
-    c.off("click");
-    if (onPick)
-      c.on("click", (p) => onPick((p as { seriesIndex: number }).seriesIndex, (p as { dataIndex: number }).dataIndex));
+    return c && onPick ? onPoint(c, (at) => onPick(at.series, at.index)) : undefined;
   }, [onPick]);
   return <div ref={el} className="od-canvas" style={{ height, ...(minWidth ? { minWidth } : {}) }} />;
 }
@@ -193,13 +211,7 @@ function Canvas({
  * with the arrow keys (left and right along a series, up and down between series or small charts, Enter opens the
  * rows behind one).
  */
-export function ChartView({
-  drawn,
-  onPick,
-}: {
-  drawn: Drawn;
-  onPick?: ((picked: { group: Record<string, string | number | null>; label: string }) => void) | undefined;
-}) {
+export function ChartView({ drawn, onPick }: { drawn: Drawn; onPick?: ((picked: Picked) => void) | undefined }) {
   // Each panel's chart by its key, so a filter that reorders the small charts still finds the right one.
   const charts = useRef(new Map<string, echarts.ECharts>());
   const chartOf = (panel: number) => charts.current.get(drawn.panels[panel]?.key ?? "");
@@ -315,8 +327,9 @@ export function ChartView({
 
 // ---- tables: a page of rows the server sorted, virtualized ------------------------------------------------------
 
-/** Past this the table scrolls sideways: each column's width, or 100px for one that grows (12px gaps, 12px insets). */
-const minWidth = (columns: { width?: number }[]) => columns.reduce((w, c) => w + (c.width ?? 100) + 12, 24);
+/** Past this the table scrolls sideways: the least each column needs (12px gaps, 12px insets). */
+const minWidth = (columns: Column[], fit: Map<string, Fit>) =>
+  columns.reduce((w, c) => w + (c.width ?? fit.get(c.key)?.min ?? 100) + 12, 24);
 
 export interface Column {
   key: string;
@@ -326,15 +339,19 @@ export interface Column {
   /** A pill's meaning by value: its tone, with its words (never colour alone). */
   tones?: Record<string, "good" | "warn" | "bad" | "neutral">;
   width?: number;
+  /** How much room it takes when its values can't say (a control's). */
+  room?: Fit;
   align?: "left" | "right";
   /** A control drawn in the cell instead of its value (a worked-in list's owner, status, note). */
   render?: (row: number) => ReactNode;
   /** Kept at the right edge while the table scrolls sideways (a row's Ask and actions). */
-  pin?: "end";
+  pin?: "end" | "wide";
   /** The row's link, for a column that has one (a tracker's issue key): pressed, the page builds and opens it. */
   linkOf?: (row: number) => { url: string; dataset: string; value: string } | null;
 }
 
+/** The most of a table its pinned cells may cover: past it, the ones that can scroll do. */
+const PIN_MOST = 0.6;
 /**
  * A sideways-scrolling table's pinned cells: shifted left by what's still to scroll, so they sit at the visible right
  * edge (sticky can't: the rows scroll on their own). `data-pinned` while something is under them.
@@ -346,6 +363,9 @@ function usePinned(columns: Column[]) {
     const el = ref.current;
     if (!el || !any) return;
     const place = () => {
+      let held = 0;
+      for (const c of el.querySelectorAll<HTMLElement>(".od-th-cell.od-pin")) held += c.offsetWidth;
+      el.toggleAttribute("data-narrow", held > el.clientWidth * PIN_MOST);
       const rest = Math.max(0, el.scrollWidth - el.clientWidth - el.scrollLeft);
       el.style.setProperty("--od-pin", `${-rest}px`);
       if (rest > 0) el.setAttribute("data-pinned", "");
@@ -362,6 +382,28 @@ function usePinned(columns: Column[]) {
     };
   }, [any]);
   return ref;
+}
+
+/** As wide as what's in view of a sideways-scrolling table, and staying there, however wide the columns are. */
+function InView({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const view = el?.closest<HTMLElement>(".od-tscroll");
+    if (!el || !view) return;
+    const place = () => {
+      el.style.width = `${view.clientWidth}px`;
+    };
+    place();
+    const seen = new ResizeObserver(place);
+    seen.observe(view);
+    return () => seen.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="od-inview">
+      {children}
+    </div>
+  );
 }
 
 const ROW = 34;
@@ -382,6 +424,72 @@ const toneOf = (v: unknown) => {
   for (const ch of String(v)) h = (h * 31 + ch.charCodeAt(0)) | 0;
   return (Math.abs(h) % 6) + 1;
 };
+
+/** A column's room: the least it takes, what it would like, and whether it takes what's left over. */
+export interface Fit {
+  min: number;
+  want: number;
+  grows: boolean;
+}
+/** A character of the table's text, about, and the most and least a column asks for. */
+const CHAR = 7;
+const ROOM_MIN = 44;
+const ROOM_MAX = 420;
+/** Text wider than this gives way first when the table is narrow, and takes the room that's left when it's wide. */
+const GROWS_FROM = 220;
+/** The least it gives way to: about the first five words. */
+const GROWS_MIN = 180;
+
+/**
+ * How much room each column needs, by what it holds: its name and all but its longest few values. Columns of one width
+ * cut a subject to three words beside a column of dates half empty. Measured in characters, not drawn text, so every
+ * row's grid (each its own) agrees.
+ */
+export function roomFor(columns: Column[], result: Result, filters = false): Map<string, Fit> {
+  const out = new Map<string, Fit>();
+  for (const c of columns) {
+    if (c.room) {
+      out.set(c.key, c.room);
+      continue;
+    }
+    const col = result.col(c.key);
+    const n = Math.min(result.rowCount, 200);
+    const said: number[] = [];
+    const plain =
+      c.format === "bar" || c.format === "badge" || c.format === "person" || c.format === "dots" ? "text" : c.format;
+    for (let i = 0; i < n; i++) said.push(format(col[i], plain ?? "text").length);
+    said.sort((a, b) => a - b);
+    const long = said[Math.max(0, Math.ceil(said.length * 0.95) - 1)] ?? 0;
+    const around = c.format === "badge" ? 26 : c.format === "person" ? 30 : 4;
+    const value = c.format === "bar" ? 130 : c.format === "dots" ? 12 * 12 : long * CHAR + around;
+    // Its name: sorted (an arrow) and filtered (a funnel) beside it.
+    const name = c.label.length * 6.6 + 14 + (filters ? 20 : 0);
+    const want = Math.round(Math.min(ROOM_MAX, Math.max(ROOM_MIN, value, name)));
+    const grows =
+      !isNumeric(c) && c.format !== "bar" && c.format !== "dots" && c.format !== "badge" && want > GROWS_FROM;
+    out.set(c.key, { min: grows ? Math.max(GROWS_MIN, Math.round(name)) : want, want, grows });
+  }
+  // Something takes the room that's left, or the last column stands away from the edge: the widest words do.
+  if (columns.length && ![...out.values()].some((f) => f.grows)) {
+    const words = columns.filter((c) => !isNumeric(c) && !c.width && !c.pin);
+    for (const c of words.length ? words : columns.filter((x) => !x.width)) {
+      const f = out.get(c.key);
+      if (f) out.set(c.key, { ...f, grows: true });
+    }
+  }
+  return out;
+}
+
+/** The grid a row is laid out on: a person's own width as set, a short column as it needs, words by their share. */
+const templateOf = (columns: Column[], fit: Map<string, Fit>) =>
+  columns
+    .map((c) => {
+      if (c.width) return `${c.width}px`;
+      const f = fit.get(c.key);
+      if (!f) return "minmax(0,1fr)";
+      return f.grows ? `minmax(${f.min}px,${f.want}fr)` : `${f.want}px`;
+    })
+    .join(" ");
 
 /** A cell as its column draws it: a bar against the page's largest, a tag, or its value formatted. */
 function Cell({ column, value, max, row }: { column: Column; value: unknown; max: number; row: number }) {
@@ -493,9 +601,11 @@ function Rows({
   onRow,
   selected = null,
   rowHeight = ROW,
+  template,
 }: {
   result: Result;
   columns: Column[];
+  template: string;
   height: number;
   onRow?: (row: Record<string, unknown>, i: number) => void;
   selected?: number | null;
@@ -506,7 +616,6 @@ function Rows({
   const visible = Math.ceil(height / rowHeight) + 8;
   const start = Math.max(0, Math.floor(top / rowHeight) - 4);
   const end = Math.min(n, start + visible);
-  const template = columns.map((c) => (c.width ? `${c.width}px` : "minmax(0,1fr)")).join(" ");
   const cols = useMemo(() => columns.map((c) => result.col(c.key)), [result, columns]);
   // A bar column's largest on this page: its bars are drawn against it.
   const maxes = useMemo(
@@ -531,7 +640,13 @@ function Rows({
         onKeyDown={onRow ? (e) => (e.key === "Enter" || e.key === " ") && onRow(result.rows[i] ?? {}, i) : undefined}
       >
         {columns.map((c, j) => (
-          <span key={c.key} className={cx("od-td", isNumeric(c) && "num", c.pin && "od-pin")} data-od-cell="">
+          <span
+            key={c.key}
+            className={cx("od-td", isNumeric(c) && "num", c.pin && "od-pin", c.pin === "wide" && "od-pin-wide")}
+            data-od-cell=""
+            data-od-col={c.label || undefined}
+            title={!c.render && typeof cols[j]?.[i] === "string" ? String(cols[j]?.[i]) : undefined}
+          >
             <Cell column={c} value={cols[j]?.[i]} max={maxes[j] ?? 0} row={i} />
           </span>
         ))}
@@ -556,8 +671,10 @@ function Head({
   onSort,
   filtering,
   onResize,
+  template,
 }: {
   columns: Column[];
+  template: string;
   sort?: string;
   onSort?: (key: string) => void;
   /** Columns that filter: which have a condition now, and which one's filter is open. */
@@ -565,14 +682,16 @@ function Head({
   /** A column's width set by its edge (null: back to the width it was given). */
   onResize?(key: string, width: number | null): void;
 }) {
-  const template = columns.map((c) => (c.width ? `${c.width}px` : "minmax(0,1fr)")).join(" ");
   return (
     <div className="od-thead" style={{ gridTemplateColumns: template }}>
       {columns.map((c) => {
         const dir = sort === c.key ? "asc" : sort === `-${c.key}` ? "desc" : undefined;
         const on = filtering?.active.includes(c.key);
         return (
-          <span key={c.key} className={cx("od-th-cell", isNumeric(c) && "num", c.pin && "od-pin")}>
+          <span
+            key={c.key}
+            className={cx("od-th-cell", isNumeric(c) && "num", c.pin && "od-pin", c.pin === "wide" && "od-pin-wide")}
+          >
             {c.render ? (
               // A control column (a worked-in list's) isn't the warehouse's: nothing to sort or filter by.
               <span className="od-th od-th-static">{c.label}</span>
@@ -736,14 +855,30 @@ export function Table({
     () => given.map((c) => (widths[c.key] ? { ...c, width: widths[c.key] } : c)),
     [given, widths],
   );
-  const template = columns.map((c) => (c.width ? `${c.width}px` : "minmax(0,1fr)")).join(" ");
+  // The room each column needs, by what this page holds; it never shrinks as pages turn, so columns don't jump.
+  const roomy = useRef(new Map<string, Fit>());
+  const filters = Boolean(filtering);
+  const shape = given.map((c) => `${c.key}\u0000${c.label}\u0000${c.format ?? ""}`).join("\u0001");
+  // Its rows are the same while `col` is: the answer around them is a new object at every draw.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: worked out again for other rows or other columns only
+  const fit = useMemo(() => {
+    const now = roomFor(given, result, filters);
+    for (const [key, f] of now) {
+      const had = roomy.current.get(key);
+      if (had && had.want > f.want) now.set(key, had);
+    }
+    roomy.current = now;
+    return now;
+  }, [shape, result.col, result.rowCount, filters]);
+  const template = templateOf(columns, fit);
   const scroller = usePinned(columns);
   return (
     <div className={cx("od-table", compact && "od-compact")}>
       <div className="od-tscroll" data-od-scroll="" ref={scroller}>
-        <div style={{ minWidth: minWidth(columns) }}>
+        <div style={{ minWidth: minWidth(columns, fit) }}>
           <Head
             columns={columns}
+            template={template}
             onResize={(key, width) =>
               setWidths((w) => {
                 const next = { ...w };
@@ -756,7 +891,7 @@ export function Table({
             {...(onSort ? { onSort } : {})}
             {...(filtering ? { filtering } : {})}
           />
-          {panel}
+          {panel ? <InView>{panel}</InView> : null}
           {result.status === "error" ? (
             <p className="od-error">Couldn't load: {result.error}</p>
           ) : result.status === "ok" && result.total === 0 ? (
@@ -765,6 +900,7 @@ export function Table({
             <Rows
               result={result}
               columns={columns}
+              template={template}
               height={Math.min(height, Math.max(result.rowCount, 1) * rowHeight)}
               {...(onRow ? { onRow } : {})}
               selected={selected ?? null}
@@ -848,4 +984,50 @@ export function Table({
       </div>
     </div>
   );
+}
+
+const own = new WeakMap<HTMLElement, echarts.ECharts>();
+/** What a press on each of them does, until it's drawn again. */
+const pressed = new WeakMap<HTMLElement, () => void>();
+/**
+ * A chart of a free page's own, from any ECharts option: the page's colours and typeface unless it says others, drawn
+ * again when it's called again on the same element, resized with it, gone when the element is. `press` hears which
+ * point was pressed.
+ */
+export function chartOn(el: HTMLElement, option: object, press?: (at: Point) => void): echarts.ECharts {
+  let chart = own.get(el);
+  if (!chart || chart.isDisposed()) {
+    if (!el.clientHeight) el.style.height = "240px";
+    const made = echarts.init(el, undefined, { renderer: "canvas" });
+    chart = made;
+    own.set(el, made);
+    const box = new ResizeObserver(([size]) => {
+      if (made.isDisposed()) box.disconnect();
+      else if (el.isConnected) resizeTo(made, size);
+      else {
+        made.dispose();
+        box.disconnect();
+      }
+    });
+    box.observe(el);
+  }
+  const theme = readTheme();
+  chart.setOption(
+    {
+      color: theme.series,
+      textStyle: { color: theme.muted, fontFamily: getComputedStyle(el).fontFamily },
+      ...(matchMedia("(prefers-reduced-motion: reduce)").matches ? { animation: false } : {}),
+      ...option,
+    },
+    true,
+  );
+  pressed.get(el)?.();
+  pressed.delete(el);
+  if (press) {
+    const stops = [onPoint(chart, press), byKeyboard(el, chart, press)];
+    pressed.set(el, () => {
+      for (const stop of stops) stop();
+    });
+  }
+  return chart;
 }

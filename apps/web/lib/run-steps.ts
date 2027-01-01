@@ -249,9 +249,18 @@ export function runSteps(all: RunEventLike[], context: { source: string }): RunS
   let readContext: RunStep | null = null;
   /** The Thinking row filling in from the stream, until the call's message replaces it. */
   let live: RunStep | null = null;
+  /** The provider was busy and the run is waiting for it, until anything else arrives. */
+  let waiting: RunStep | null = null;
 
   for (const e of events) {
     const at = Date.parse(e.createdAt);
+    if (waiting) steps.splice(steps.indexOf(waiting), 1);
+    waiting = null;
+    if (e.type === "delta" && e.data.busy === true) {
+      waiting = { key: `busy-${e.seq}`, status: "running", label: "The model is busy", detail: "Trying again shortly" };
+      steps.push(waiting);
+      continue;
+    }
     if (e.type === "delta") {
       // The model is writing: what it was given has been read.
       if (readContext?.status === "running") readContext.status = "ok";
@@ -421,7 +430,7 @@ export function runSteps(all: RunEventLike[], context: { source: string }): RunS
           steps.push(step);
           byCall.set(callId, step);
         } else if (tool === "app_check") {
-          const step: RunStep = { key: callId, status: "running", label: "Checking it at three widths" };
+          const step: RunStep = { key: callId, status: "running", label: "Checking how it looks and works" };
           steps.push(step);
           byCall.set(callId, step);
         } else if (tool === "dashboard_start") {

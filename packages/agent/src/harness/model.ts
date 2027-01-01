@@ -135,6 +135,11 @@ export function createModelResolver(deps: {
   withTenant: GatewayDeps["withTenant"];
   secrets: SecretStore;
   env?: NodeJS.ProcessEnv;
+  /**
+   * The golden set only: a listed model runs before anyone is offered it, since being measured is what lets it be
+   * offered. The worker never sets it.
+   */
+  measuring?: boolean;
 }): AgentDeps["model"] {
   const env = deps.env ?? process.env;
   return async ({ orgId, modelId, provider = "opendash", reasoning }) => {
@@ -149,7 +154,7 @@ export function createModelResolver(deps: {
     const listed = p.available[model.id];
     if (!listed) throw new ModelUnavailable(`${p.label} doesn't offer ${model.label}: ask again with another model.`);
     // Only what an admin offers runs (ticked in Settings → AI), whoever asks: a stored default, a routine, an old link.
-    if (!p.picked.includes(model.id)) {
+    if (!p.picked.includes(model.id) && !deps.measuring) {
       throw new ModelUnavailable(
         `${model.label} isn't offered through ${p.label} here: choose another, or ask an admin to offer it in Settings → AI.`,
       );

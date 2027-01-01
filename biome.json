@@ -15,6 +15,8 @@
       "!**/brand-marks.generated.ts",
       "!**/public/logos",
       "!**/runtime.generated.ts",
+      "!**/renewals.generated.ts",
+      "!**/packages/apps/src/examples/renewals",
       "!**/*.grit",
       "!docs",
       "!*.md",
@@ -92,7 +94,12 @@
     },
     {
       "path": "./tools/biome/css-no-literals.grit",
-      "includes": ["**/*.css", "!**/packages/ui/src/styles/tokens.css", "!**/packages/apps/src/runtime/kit.css"]
+      "includes": [
+        "**/*.css",
+        "!**/packages/ui/src/styles/tokens.css",
+        "!**/packages/apps/src/runtime/kit.css",
+        "!**/packages/apps/src/runtime/finish/finish.css"
+      ]
     },
     {
       "path": "./tools/biome/no-auth-schema.grit",

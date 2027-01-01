@@ -17,6 +17,7 @@ import {
   type QuerySpec,
 } from "../protocol";
 import { type Definition, isPeriod, metricSegmentsOf, type NamedQuery, outputsOf } from "./definition";
+import { measuredOf } from "./figure";
 import { periodRange, previousRange, type Range, yearBeforeRange } from "./periods";
 
 export class BindRefused extends Error {
@@ -27,8 +28,8 @@ export class BindRefused extends Error {
  * A rows query's own condition on one of its columns: a column it lists, an operator from a short list, and values
  * bound as parameters. Never a column, operator or expression the definition doesn't allow.
  */
-export type Condition = [string, "in" | "contains" | ">=" | "<=" | "<" | "is null", unknown?];
-export const CONDITION_OPS = ["in", "contains", ">=", "<=", "<", "is null"] as const;
+export const CONDITION_OPS = ["=", "in", "contains", ">=", "<=", "<", "is null"] as const;
+export type Condition = [string, (typeof CONDITION_OPS)[number], unknown?];
 /** At most this many conditions on a query, and values in an `in`. */
 export const MAX_CONDITIONS = 8;
 export const MAX_VALUES = 50;
@@ -84,16 +85,8 @@ export interface BindContext {
 /** At most this many columns in the rows behind a number. */
 export const DRILL_COLUMNS = 12;
 
-/**
- * The columns the rows behind one of a query's numbers show, when it declares no drill of its own: only columns the
- * dashboard's queries already read, so the rows show nothing they don't (personal data is never one: the gateway
- * refuses to return it). The query's own groups, every column a rows query on the same dataset lists (the dataset's
- * key among them when one does), and the columns a dashboard's own dataset declares: its SQL was written for this
- * dashboard, and Publish says everyone it's shared with sees what that returns.
- */
-export function drillColumnsOf(d: Definition, queryId: string, ds: CatalogDataset | undefined): string[] {
-  const q = Object.hasOwn(d.queries, queryId) ? d.queries[queryId] : undefined;
-  if (!q || !ds) return [];
+/** Every column the rows behind a query's numbers may show: `drillColumnsOf` says which and why, and picks from these. */
+function listable(d: Definition, q: NamedQuery, ds: CatalogDataset): string[] {
   const out: string[] = [];
   const add = (c: string | undefined) => {
     if (c && !out.includes(c) && Object.hasOwn(ds.columns, c)) out.push(c);
@@ -106,7 +99,35 @@ export function drillColumnsOf(d: Definition, queryId: string, ds: CatalogDatase
   for (const c of listed) add(c);
   const own = d.datasets?.[q.source.dataset];
   if (own && own.connection === q.source.connection) for (const c of own.columns) add(c.name);
-  return out.slice(0, DRILL_COLUMNS);
+  return out;
+}
+
+/**
+ * The columns the rows behind one of a query's numbers show, when it declares no drill of its own: only columns the
+ * dashboard's queries already read, so the rows show nothing they don't (personal data is never one: the gateway
+ * refuses to return it). The query's own groups, every column a rows query on the same dataset lists (the dataset's
+ * key among them when one does), and the columns a dashboard's own dataset declares: its SQL was written for this
+ * dashboard, and Publish says everyone it's shared with sees what that returns.
+ *
+ * Given the measure that was pressed, what it takes from each row comes first after the key, never past the cut: a list
+ * that can't show what makes its number up explains nothing. One the dashboard shows only added up stays that way.
+ */
+export function drillColumnsOf(
+  d: Definition,
+  queryId: string,
+  ds: CatalogDataset | undefined,
+  measure?: string,
+): string[] {
+  const q = Object.hasOwn(d.queries, queryId) ? d.queries[queryId] : undefined;
+  if (!q || !ds) return [];
+  const all = listable(d, q, ds);
+  const first = [ds.key, measuredOf(q, measure)?.column].filter((c): c is string => c !== undefined && all.includes(c));
+  // Every row of a group has its value, and the list's title says it: what tells the rows apart goes before it.
+  const plain = measure === undefined ? [] : (q.by ?? []).filter((b) => !b.includes(":"));
+  const rest = all.filter((c) => !first.includes(c));
+  return [
+    ...new Set([...first, ...rest.filter((c) => !plain.includes(c)), ...rest.filter((c) => plain.includes(c))]),
+  ].slice(0, DRILL_COLUMNS);
 }
 
 export { MAX_OFFSET };
@@ -163,9 +184,16 @@ function conditions(d: Definition, queryId: string, q: NamedQuery, sent: Conditi
     if (typeof column !== "string" || !q.select.includes(column))
       throw new BindRefused(`${queryId} doesn't list ${String(column)}.`);
     if (!(CONDITION_OPS as readonly unknown[]).includes(op))
-      throw new BindRefused(`"${String(op)}" isn't a condition here.`);
+      throw new BindRefused(`"${String(op)}" isn't a condition here. It's one of ${CONDITION_OPS.join(", ")}.`);
     if (column === skip) continue;
-    if (op === "in") {
+    if (op === "=") {
+      const ok =
+        (typeof value === "string" && value.length <= 200) ||
+        (typeof value === "number" && Number.isFinite(value)) ||
+        typeof value === "boolean";
+      if (!ok) throw new BindRefused(`"=" takes one value: text, a number, true or false.`);
+      out.push([column, "=", value]);
+    } else if (op === "in") {
       if (!Array.isArray(value) || !value.length || value.length > MAX_VALUES)
         throw new BindRefused(`"in" takes 1 to ${MAX_VALUES} values.`);
       for (const v of value) {
@@ -363,32 +391,47 @@ function valueCounts(from: string, column: string, where: [string, Op, unknown?]
   };
 }
 
+/** What's asked of the rows behind a number: whose, and how they're listed. */
+export interface DrillAsk {
+  filters?: Record<string, string | string[]>;
+  group?: Record<string, string | number | null>;
+  /** Which of the query's measures was pressed: its rows are the ones that make it up, with what it takes from each. */
+  measure?: string;
+  page?: number;
+  /** One of the columns listed, `-` for descending. */
+  sort?: string;
+  /** Text in the columns listed. */
+  search?: string;
+  /** The measure over the rows that would be listed, in their place. */
+  total?: boolean;
+  record?: string | number;
+}
+
 /**
  * The rows behind one of a query's numbers: its drill query (a rows query of the same dataset the definition declares)
  * under the number's filters and its own conditions, narrowed to the clicked row's group (the values of the query's own
- * `by` columns; a month's whole month). A measure's own expression isn't applied: these are the rows its filters and group select.
+ * `by` columns; a month's whole month) and, when it says which measure, to the rows that add something to it.
  */
-export function bindDrill(
-  d: Definition,
-  queryId: string,
-  ask: {
-    filters?: Record<string, string | string[]>;
-    group?: Record<string, string | number | null>;
-    page?: number;
-    record?: string | number;
-  },
-  ctx: BindContext,
-): QuerySpec {
+export function bindDrill(d: Definition, queryId: string, ask: DrillAsk, ctx: BindContext): QuerySpec {
   const q = Object.hasOwn(d.queries, queryId) ? d.queries[queryId] : undefined;
   const declared = q?.drill && Object.hasOwn(d.queries, q.drill) ? d.queries[q.drill] : undefined;
   if (!q?.measures) throw new BindRefused(`${queryId}'s numbers don't open rows.`);
+  if (ask.measure !== undefined && !Object.hasOwn(q.measures, ask.measure))
+    throw new BindRefused(`${queryId} doesn't measure ${ask.measure}.`);
+  const ds = ctx.datasets?.[q.source.dataset];
+  const measured = measuredOf(q, ask.measure);
   // Every number opens its rows: the drill it declares, or the columns the dashboard already shows of its dataset.
-  const auto = declared ? [] : drillColumnsOf(d, queryId, ctx.datasets?.[q.source.dataset]);
+  const auto = declared ? [] : drillColumnsOf(d, queryId, ds, ask.measure);
   if (!declared && !auto.length) {
     throw new BindRefused(`${queryId}'s rows have no columns this dashboard shows: there's nothing to list.`);
   }
   const rows: NamedQuery = declared ?? { source: q.source, select: auto, filters: {} };
   if (!rows.select) throw new BindRefused(`${queryId}'s numbers don't open rows.`);
+  const select = [...rows.select];
+  // A drill of its own lists what it says; what a dashboard's own SQL returns is shown to everyone who opens it anyway.
+  const own = d.datasets?.[q.source.dataset]?.columns.some((c) => c.name === measured?.column);
+  if (measured && own && !select.includes(measured.column) && select.length < 40) select.splice(1, 0, measured.column);
+  const shown = measured !== null && select.includes(measured.column);
   const { spec } = bindQuery(
     d,
     queryId,
@@ -428,16 +471,36 @@ export function bindDrill(
     throw new BindRefused("That page is out of reach.");
   // The rows query's own conditions hold too: a drill lists no row its list would leave out.
   for (const w of rows.where ?? []) where.push([...w] as [string, Op, unknown?]);
+  // A row that adds nothing to the number isn't behind it: an unpaid invoice under what was paid. Not said of a column
+  // the list doesn't show: which rows are left out would tell.
+  if (measured && shown)
+    where.push(measured.op === "sum" ? [measured.column, "!=", 0] : [measured.column, "is not null"]);
   // A metric's segments narrow its rows too: the rows behind it are the ones it counts.
-  const segments = metricSegmentsOf(q, ctx.datasets?.[q.source.dataset]);
-  return {
+  const segments = metricSegmentsOf(q, ds);
+  const search = ask.search?.trim();
+  const narrowed: QuerySpec = {
     from: q.source.dataset,
-    select: [...rows.select],
     where,
     ...(segments.length ? { segments } : {}),
-    ...(rows.sort ? { sort: [...rows.sort] } : {}),
-    page: { size: 50, offset: page * 50 },
+    // The columns listed and no other: a search finds nothing the list doesn't show.
+    ...(search ? { search, searchIn: select } : {}),
   };
+  if (ask.total) {
+    // Of a column this dashboard shows only added up, a search would tell one row's amount from the rest.
+    if (!shown) throw new BindRefused(`${queryId}'s rows have no total of their own.`);
+    return { ...narrowed, measures: { figure: [measured.op, measured.column] } as QuerySpec["measures"] };
+  }
+  if (ask.sort !== undefined && !select.includes(ask.sort.replace(/^-/, "")))
+    throw new BindRefused(`${queryId}'s rows can't be sorted by ${ask.sort}.`);
+  // What makes up most of the number first.
+  const biggest = shown && measured.op !== "count_distinct";
+  const sort =
+    ask.sort !== undefined
+      ? [ask.sort]
+      : biggest
+        ? [`${measured.op === "min" ? "" : "-"}${measured.column}`]
+        : rows.sort;
+  return { ...narrowed, select, ...(sort ? { sort: [...sort] } : {}), page: { size: 50, offset: page * 50 } };
 }
 
 /** The start of the next day, week, month, quarter or year after a group's start (as the warehouse truncates, UTC). */

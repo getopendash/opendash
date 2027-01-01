@@ -15,6 +15,7 @@
     "./kit-reference": "./src/check/types.ts",
     "./runtime-bundle": "./src/runtime.generated.ts",
     "./dashboard": "./src/dashboard/index.ts",
+    "./dashboard/figure": "./src/dashboard/figure.ts",
     "./dashboard/actions": "./src/dashboard/actions.ts",
     "./dashboard/revision": "./src/dashboard/revision.ts",
     "./dashboard/service": "./src/dashboard/service.ts",
@@ -23,7 +24,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "build:runtime": "tsx scripts/build-runtime.ts"
+    "build:runtime": "tsx scripts/build-runtime.ts && tsx scripts/build-examples.ts"
   },
   "dependencies": {
     "@opendash/tokens": "workspace:*",
@@ -31,6 +32,7 @@
     "@types/react": "19.3.0",
     "echarts": "6.1.0",
     "esbuild": "0.28.2",
+    "parse5": "8.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "4.3.5",

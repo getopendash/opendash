@@ -12,9 +12,11 @@ import { gzipSync } from "node:zlib";
 import * as esbuild from "esbuild";
 import ts from "typescript";
 import type { Definition } from "../dashboard/definition";
+import type { Catalog } from "../protocol";
 import { appCss, stylesProblems } from "./css";
-import { LIMITS } from "./limits";
-import { checkRules, type Finding } from "./rules";
+import { hasPage, isPage, LIMITS, PAGE } from "./limits";
+import { type PageParts, pageCalls, readPage } from "./page";
+import { checkRules, type Finding, importsFromApp } from "./rules";
 import { idsDts, RUNTIME_DTS } from "./types";
 
 export { LIMITS, oversize } from "./limits";
@@ -43,8 +45,8 @@ export interface CheckResult {
   ms: number;
 }
 
-/** What an App's files may be: its code and its stylesheets. */
-const APP_EXTENSIONS = [".tsx", ".ts", ".css"];
+/** What an App's files may be: its page or its code, and its stylesheets. */
+const APP_EXTENSIONS = [".tsx", ".ts", ".css", ".html", ".js"];
 /** How deep an App's folders go: /pages/customer/Panel.tsx at most. */
 const APP_MAX_PARTS = 3;
 /** A folder's or a file's name: letters, digits, - and _. */
@@ -55,12 +57,14 @@ const PLAIN_NAME = /^[\w-]{1,64}$/;
  * of allowed folders once refused /pages), each a plain name, ending in a plain name and one extension.
  */
 export function appPathProblem(path: string): string | null {
-  if (!path.startsWith("/")) return "A file's path starts at the App's root, like /components/Queue.tsx.";
+  if (!path.startsWith("/")) return "A file's path starts at the App's root, like /lib/draw.js.";
   const parts = path.slice(1).split("/");
   if (parts.length > APP_MAX_PARTS) return `A file sits at most ${APP_MAX_PARTS - 1} folders deep.`;
   const file = parts.at(-1) ?? "";
   const extension = APP_EXTENSIONS.find((x) => file.endsWith(x));
   if (!extension) return `A file is ${APP_EXTENSIONS.join(", ")}.`;
+  if (extension === ".html" && path !== PAGE)
+    return `An App has one HTML file, ${PAGE}: its other screens are sections of it, shown and hidden by its script.`;
   const names = [...parts.slice(0, -1), file.slice(0, -extension.length)];
   if (!names.every((name) => PLAIN_NAME.test(name)))
     return "Folder and file names are letters, digits, - and _ (no dots, no spaces).";
@@ -77,11 +81,12 @@ export const stylesheetsOf = (files: PartFiles) =>
 export function fileProblems(files: PartFiles): Problem[] {
   const out: Problem[] = [];
   const names = Object.keys(files);
-  if (names.length && !Object.hasOwn(files, "/App.tsx"))
+  if (names.length && !hasPage(files))
     out.push({
-      message:
-        "An App's page, /App.tsx, isn't written yet: write it with these files (nothing is saved until the App builds).",
+      message: `An App's page isn't written yet, ${PAGE} (or /App.tsx for one in React): write it with these files (nothing is saved until the App builds).`,
     });
+  if (isPage(files) && Object.hasOwn(files, "/App.tsx"))
+    out.push({ message: `An App has one page: ${PAGE} or /App.tsx. Remove the other (null in files).` });
   if (names.length > LIMITS.files)
     out.push({ message: `An App has at most ${LIMITS.files} files; this one has ${names.length}.` });
   let total = 0;
@@ -130,7 +135,19 @@ const entryOf = (css: string) =>
     "",
   ].join("\n");
 
-function closedFs(files: PartFiles, css: string): esbuild.Plugin {
+/** A free page's entry: its markup and styles, and its scripts, run once its markup is in the frame. */
+const pageEntryOf = (page: PageParts, css: string) =>
+  [
+    'import { registerPage } from "@opendash/app";',
+    `registerPage(${JSON.stringify({ html: page.html, css, body: page.body })}, () => {`,
+    ...page.scripts.map((file) => `  require(${JSON.stringify(`.${file}`)});`),
+    "});",
+    "",
+  ].join("\n");
+/** A script written in the page is a file of the build alone: what's wrong in it is said where it stands. */
+const whereWritten = (file: string) => (/^\/index\.html\.\d+\.js$/.test(file) ? PAGE : file);
+
+function closedFs(files: PartFiles, entry: string): esbuild.Plugin {
   return {
     name: "app-files",
     setup(b) {
@@ -139,7 +156,7 @@ function closedFs(files: PartFiles, css: string): esbuild.Plugin {
         if (GLOBALS[args.path]) return { path: args.path, namespace: "od-global" };
         if (args.path.startsWith("./") || args.path.startsWith("../")) {
           const base = path.posix.normalize(path.posix.join(path.posix.dirname(args.importer), args.path));
-          for (const c of [base, `${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`]) {
+          for (const c of [base, `${base}.tsx`, `${base}.ts`, `${base}.js`, `${base}/index.tsx`, `${base}/index.ts`]) {
             if (Object.hasOwn(files, c)) return { path: c, namespace: "app" };
           }
           return { errors: [{ text: `There's no file "${args.path}" among the App's files.` }] };
@@ -153,18 +170,23 @@ function closedFs(files: PartFiles, css: string): esbuild.Plugin {
         loader: "js",
       }));
       b.onLoad({ filter: /.*/, namespace: "app" }, (args) => {
-        if (args.path === ENTRY) return { contents: entryOf(css), loader: "tsx" };
+        if (args.path === ENTRY) return { contents: entry, loader: "tsx" };
         const src = Object.hasOwn(files, args.path) ? files[args.path] : undefined;
         if (src == null) return { errors: [{ text: `There's no file ${args.path} among the App's files.` }] };
-        return { contents: src, loader: args.path.endsWith(".ts") ? "ts" : "tsx" };
+        return { contents: src, loader: args.path.endsWith(".js") ? "js" : args.path.endsWith(".ts") ? "ts" : "tsx" };
       });
     },
   };
 }
 
-async function bundle(files: PartFiles): Promise<{ ok: true; code: string } | { ok: false; errors: Problem[] }> {
+async function bundle(
+  files: PartFiles,
+  page: PageParts | null,
+): Promise<{ ok: true; code: string } | { ok: false; errors: Problem[] }> {
   try {
-    const css = await appCss(files);
+    const tailwindAndSheets = await appCss(files);
+    const css = page?.css ? `${tailwindAndSheets}\n${page.css}` : tailwindAndSheets;
+    const all = page ? { ...files, ...page.inline } : files;
     const res = await esbuild.build({
       entryPoints: ["entry"],
       bundle: true,
@@ -175,16 +197,20 @@ async function bundle(files: PartFiles): Promise<{ ok: true; code: string } | { 
       // Each element carries the file and line it was written at, for select to edit (the runtime's jsxDEV turns that
       // into a mark on the DOM). Only the bundle: the type check and the rules read the source as written.
       jsxDev: true,
+      // Code that stops before its page is registered says why (runtime: appFailed), instead of an empty page.
+      banner: { js: "try{" },
+      footer: { js: "}catch(e){window.__OD_APP__.appFailed?.(e)}" },
       target: "es2022",
       charset: "utf8",
-      plugins: [closedFs(files, css)],
+      plugins: [closedFs(all, page ? pageEntryOf(page, css) : entryOf(css))],
       logLevel: "silent",
     });
     return { ok: true, code: res.outputFiles[0]?.text ?? "" };
   } catch (e) {
     const failure = e as esbuild.BuildFailure;
     const errors = failure.errors?.map((x) => ({
-      file: x.location?.file && x.location.file !== ENTRY ? x.location.file : undefined,
+      file:
+        x.location?.file && x.location.file !== ENTRY ? whereWritten(x.location.file.replace(/^app:/, "")) : undefined,
       line: x.location?.line,
       message: x.text,
     })) ?? [{ message: String(e) }];
@@ -278,15 +304,43 @@ function typecheck(files: PartFiles, dts: string): Problem[] {
 
 // ---- the whole check ----------------------------------------------------------------------------------------------
 
-/** Checks an App's code: its files, its bundle, its types against the App's ids, and the rules. */
-export async function checkParts(input: { files: PartFiles; definition: Definition }): Promise<CheckResult> {
+/**
+ * Checks an App's code: its files, its bundle, its types against the App's ids and its columns' kinds (from the
+ * datasets it reads, when the caller has them), and the rules.
+ */
+export async function checkParts(input: {
+  files: PartFiles;
+  definition: Definition;
+  catalogs?: Record<string, Catalog>;
+}): Promise<CheckResult> {
   const t0 = performance.now();
   const errors = fileProblems(input.files);
   if (errors.length) return { ok: false, errors, rules: [], ms: Math.round(performance.now() - t0) };
-  const rules = checkRules(new Map(Object.entries(input.files)));
-  const bundled = await bundle(input.files);
+  const page = isPage(input.files) ? readPage(input.files) : null;
+  const rules = checkRules(new Map(Object.entries({ ...input.files, ...page?.inline })), { page: page !== null }).map(
+    (f) => ({ ...f, file: whereWritten(f.file) }),
+  );
+  if (page) {
+    errors.push(
+      ...page.problems,
+      ...pageCalls({ ...input.files, ...page.inline }, input.definition).map((p) => ({
+        ...p,
+        file: whereWritten(p.file),
+      })),
+    );
+    rules.push(...page.figures);
+  }
+  const bundled = await bundle(input.files, page);
   errors.push(...(bundled.ok ? [] : bundled.errors));
-  errors.push(...typecheck(input.files, idsDts(input.definition)));
+  errors.push(...typecheck(input.files, idsDts(input.definition, input.catalogs)));
+  // Work asked of queries that declare none answers nothing: said here, before anyone meets a button that does nothing.
+  const works = Object.entries(input.files).find(([file, text]) => importsFromApp(file, text, "useWork"));
+  if (works && !Object.values(input.definition.queries).some((q) => q.work)) {
+    errors.push({
+      file: works[0],
+      message: 'It calls useWork, and no query in the manifest declares "work" ({ "statuses": [...] }, with a "key").',
+    });
+  }
   const code = bundled.ok ? bundled.code : undefined;
   if (code && code.length > LIMITS.bundleBytes) {
     errors.push({
@@ -309,26 +363,36 @@ export async function checkParts(input: { files: PartFiles; definition: Definiti
   };
 }
 
-/** A check's problems as text a builder can act on, one per line, at most `max`. */
-export function describeProblems(result: CheckResult, max = 30): string {
+/**
+ * A check's problems as text a builder can act on, at most `max`: each with its file and line, and with `files`, the
+ * line itself, so it's fixed without opening the file again.
+ */
+export function describeProblems(result: CheckResult, files: PartFiles = {}, max = 30): string {
+  const line = (file: string | undefined, at: number | undefined) => {
+    const source = file && at && Object.hasOwn(files, file) ? files[file]?.split("\n")[at - 1]?.trim() : undefined;
+    return source ? `\n    ${source.slice(0, 200)}` : "";
+  };
   const lines = [
-    ...result.errors.map((e) => `${e.file ? `${e.file}${e.line ? `:${e.line}` : ""} ` : ""}${e.message}`),
-    ...result.rules.map((r) => `${r.file}:${r.line} [${r.rule}] ${r.message}`),
+    ...result.errors.map(
+      (e) => `${e.file ? `${e.file}${e.line ? `:${e.line}` : ""} ` : ""}${e.message}${line(e.file, e.line)}`,
+    ),
+    ...result.rules.map((r) => `${r.file}:${r.line} [${r.rule}] ${r.message}${line(r.file, r.line)}`),
   ];
   return lines.slice(0, max).join("\n") + (lines.length > max ? `\n… and ${lines.length - max} more.` : "");
 }
 
 /**
  * A draft's live preview: its code bundled as it stands, with no type check, refused only by the rules that keep the
- * frame safe (never by style or typed figures, which the full check enforces before a version). Fast enough to run on
+ * frame safe (never by typed figures, which the full check enforces before a version). Fast enough to run on
  * every write. Null when they don't bundle yet (an import of a file not written, a syntax error mid-way): the last
  * preview stays.
  */
 export async function previewParts(files: PartFiles): Promise<{ bundle: string; bundleHash: string } | null> {
   if (fileProblems(files).length) return null;
-  if (checkRules(new Map(Object.entries(files))).some((r) => r.rule === "secure" || r.rule === "import")) return null;
-  const bundled = await bundle(files);
+  const page = isPage(files) ? readPage(files) : null;
+  const rules = checkRules(new Map(Object.entries({ ...files, ...page?.inline })), { page: page !== null });
+  if (rules.some((r) => r.rule === "secure" || r.rule === "import")) return null;
+  const bundled = await bundle(files, page);
   if (!bundled.ok || !bundled.code || bundled.code.length > LIMITS.bundleBytes) return null;
   return { bundle: bundled.code, bundleHash: createHash("sha256").update(bundled.code).digest("hex") };
 }
-export { type LookFinding, lookFindings } from "./looks";

@@ -4,14 +4,16 @@
  * dollars are a hard stop; and whether the run has to wrap up (its budget nearly spent, its working time nearly up, too
  * many failed queries, malformed calls in a row, or after a nudge). Wrapping up keeps the tools and the system text as
  * they are, so the prompt cache holds (cache.ts): the model is told in a message, and only its ending tools run
- * (tool-runner.ts). Then the step's messages: as the ledger has them, with any follow-up the asker sent meanwhile
- *, fitted to the model's window (window.ts), with their cache points.
+ * (tool-runner.ts). Then the step's messages: as the ledger has them, with any follow-up the asker sent meanwhile,
+ * fitted to the model's window (window.ts), without the thinking that no longer holds (thinking.ts), with their cache
+ * points.
  */
 import { FOLLOW_UP_MARK, FOLLOW_UP_SEP, joinFollowUps, NOTE_MARK, stopRequested } from "@opendash/core";
 import type { ModelMessage } from "ai";
 import { type AttemptScope, BudgetSpent, HandOff, Paused, RunStopped, stopOnFence, workedSoFar } from "./attempt";
 import { withCachePoints } from "./cache";
 import { asRecorded } from "./messages";
+import { fingerprinted, holding } from "./thinking";
 import { fitted } from "./window";
 
 /** Model calls in a row whose every tool call was malformed, before the run wraps up. */
@@ -24,7 +26,30 @@ export function beforeEachStep(scope: AttemptScope) {
     try {
       await check();
       // What the last step added (the SDK hands back what it was given, then that), as the ledger has it.
-      scope.raw.push(...asRecorded(messages.slice(scope.returned), scope.recorded));
+      const added = asRecorded(messages.slice(scope.returned), scope.recorded);
+      scope.raw.push(
+        // Its thinking is marked with what it came after, as its commit marked it.
+        ...(scope.returned
+          ? added.map((m) =>
+              m.role === "assistant" && typeof m.content !== "string"
+                ? { ...m, content: fingerprinted(m.content, scope.sentAt) }
+                : m,
+            )
+          : added),
+      );
+      // Pictures a tool of that step gave (its App as it looks): after the results, as something OpenDash shows it. They
+      // aren't in the ledger, so a later attempt or turn goes on without them, and without thinking that came after.
+      if (scope.pictures.length) {
+        const shown = scope.pictures.splice(0);
+        scope.raw.push({
+          role: "user",
+          content: shown.flatMap((p) => [
+            { type: "text" as const, text: p.of },
+            { type: "image" as const, image: p.data, mediaType: p.mediaType },
+          ]),
+          providerOptions: NOTE_MARK,
+        });
+      }
       // What the asker sent meanwhile, read before the next call: their message after the step it came in. Not while
       // wrapping up, when the model may only answer: it waits, and is the next run's question.
       if (!scope.wrapping && scope.agent.kind === "interactive") {
@@ -45,6 +70,7 @@ export function beforeEachStep(scope: AttemptScope) {
         scope.raw.push({ role: "user", content: wrapUp, providerOptions: NOTE_MARK });
       }
       const fit = fitted(scope.raw, scope.fixed, scope.window);
+      scope.sent = fit.tokens;
       // Folded as far as it goes, the run's own turn is still past its window: it's sent, and the provider decides.
       if (fit.tokens > scope.window.limit) {
         scope.log("over the model's window after folding", {
@@ -60,7 +86,14 @@ export function beforeEachStep(scope: AttemptScope) {
           ? "folded"
           : undefined;
       scope.lastSent = fit.messages;
-      const sent = withCachePoints(fit.messages);
+      const {
+        messages: held,
+        left,
+        at,
+      } = scope.bound ? holding(fit.messages, scope.start) : { messages: fit.messages, left: 0, at: scope.start };
+      scope.sentAt = at;
+      if (left) scope.log("thinking left out", { runId: scope.run.id, blocks: left });
+      const sent = withCachePoints(held);
       scope.returned = sent.length;
       return { messages: sent };
     } catch (error) {

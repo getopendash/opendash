@@ -21,3 +21,10 @@ export function oversize(files: Record<string, string>): string | null {
   }
   return null;
 }
+
+/** The page of an App written as HTML; one in React has /App.tsx. */
+export const PAGE = "/index.html";
+export const isPage = (files: Record<string, unknown>): boolean => Object.hasOwn(files, PAGE);
+/** Whether an App's page is written, either way. */
+export const hasPage = (files: Record<string, unknown> | null | undefined): boolean =>
+  isPage(files ?? {}) || Object.hasOwn(files ?? {}, "/App.tsx");

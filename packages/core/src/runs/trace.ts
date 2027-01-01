@@ -63,6 +63,8 @@ export interface RunTrace {
   attempts: { attempt: number; started?: string; ended?: string; reason: string }[];
   prompt: (RunPrompt & { sizes: Partial<Record<(typeof PROMPT_LAYERS)[number], number>> }) | null;
   steps: TracedStep[];
+  /** Calls the run paid for that left no message (cut while the model was writing): not a step, but in its totals. */
+  cut?: { modelCalls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number; costUsd: number };
   /** What the asker sent while it worked, read before the step after it. */
   followUps: { seq: number; text: string }[];
 }
@@ -93,10 +95,11 @@ export async function traceRun(tx: SystemTx | TenantTx, runId: string): Promise<
     queued_at: string;
     finished_at: string | null;
     prompt: RunPrompt | null;
+    usage: (ModelUsage & { modelCalls?: number; costUsd?: number }) | null;
     attempts: { attempt: number; started: string; ended: string; reason: string }[];
     attempt_started_at: string | null;
   }>(sql`
-    select org_id, thread_id, profile, model, trigger, status, attempt, error, outcome, queued_at, finished_at, prompt,
+    select org_id, thread_id, profile, model, trigger, status, attempt, error, outcome, queued_at, finished_at, prompt, usage,
       attempts, attempt_started_at
     from app.run where id = ${runId}`);
   if (!run) return null;
@@ -215,6 +218,20 @@ export async function traceRun(tx: SystemTx | TenantTx, runId: string): Promise<
       ),
     };
   });
+  // What the run counted that no message holds. Old runs counted less than their messages: nothing to add there.
+  const over = (total: number | undefined, of: (s: (typeof steps)[number]) => number | null | undefined) =>
+    Math.max(0, (total ?? 0) - steps.reduce((n, s) => n + (of(s) ?? 0), 0));
+  const cutCalls = (run.usage?.modelCalls ?? 0) - steps.length;
+  const cut =
+    cutCalls > 0
+      ? {
+          modelCalls: cutCalls,
+          inputTokens: over(run.usage?.inputTokens, (s) => s.usage.inputTokens),
+          outputTokens: over(run.usage?.outputTokens, (s) => s.usage.outputTokens),
+          cachedInputTokens: over(run.usage?.cachedInputTokens, (s) => s.usage.cachedInputTokens),
+          costUsd: over(run.usage?.costUsd, (s) => s.costUsd),
+        }
+      : null;
   const ends = new Map(run.attempts.map((a) => [a.attempt, a]));
   const length = new Map(sizes.map((s) => [s.sha256, Number(s.chars)]));
   return {
@@ -260,6 +277,7 @@ export async function traceRun(tx: SystemTx | TenantTx, runId: string): Promise<
         }
       : null,
     steps,
+    ...(cut ? { cut } : {}),
     followUps: followUps.map((f) => ({ seq: f.seq, text: f.text })),
   };
 }

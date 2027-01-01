@@ -3,6 +3,8 @@
 // have is refused, nothing saved), fixes it, adds a custom part, and answers. The person publishes, never the analyst:
 // what it saves is its owner's draft. A save without its id finds the conversation's dashboard of that title; another
 // conversation can't change it; and a conversation about anything else is never given the tools or the skill.
+
+import { RENDER_WIDTHS } from "@opendash/apps/protocol";
 import {
   checkDefinitions,
   dashboards,
@@ -175,7 +177,7 @@ describe("the analyst builds dashboards", () => {
     expect((await run(model, q.runId))?.status).toBe("succeeded");
     expect(systemOf(prompts[0])).toContain("build-an-app");
     // The taste and the parts' API are read when needed, not sent with every call.
-    expect(systemOf(prompts[0])).toContain("/skills/opendash/app-design/SKILL.md");
+    expect(systemOf(prompts[0])).toContain("/skills/opendash/frontend-design/SKILL.md");
     expect(systemOf(prompts[0])).toContain("/skills/opendash/react-app-craft/SKILL.md");
     expect(systemOf(prompts[0])).not.toContain("useNamedQuery");
     expect(systemOf(prompts[0])).toMatch(/- accounts \(key: id\)/);
@@ -202,8 +204,59 @@ describe("the analyst builds dashboards", () => {
       answered("This source has no payroll data, so there's no dashboard to plan for it."),
     ]);
     expect((await run(model, q.runId))?.status).toBe("succeeded");
-    expect(lastResult(prompts[1])).toMatch(/"accepted":false.*no dataset or table payroll/);
+    expect(lastResult(prompts[1])).toContain('"accepted":false');
+    expect(lastResult(prompts[1])).toContain("no dataset or table payroll");
     expect(await outcomeOf(q.runId)).toMatchObject({ kind: "answer" });
+  });
+
+  it("takes a plan in a person's words, shows its look, and hands it back where building starts", async () => {
+    const thread = (await ask("A desk App for the accounts team")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const design = "Paper white, one deep green, a serif for names; a single column that reads like a letter.";
+    const { model: planner } = scripted([
+      step(
+        call("dashboard_plan", {
+          plan: {
+            ...PLAN.plan,
+            title: "Letters",
+            design,
+            // Named in words, and more said about it than its name; nothing attached, written as null.
+            datasets: ["Open accounts (the accounts dataset, test ones left out)", "tickets: those still open"],
+            notes: ["One.", "Two.", "Three.", "Four.", "Five."],
+            reference: null,
+          },
+        }),
+      ),
+    ]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const outcome = await outcomeOf(planned.runId);
+    expect(outcome).toMatchObject({
+      kind: "dashboard_plan",
+      design,
+      notes: ["One.", "Two.", "Three.", "Four.", "Five."],
+    });
+    expect(outcome).not.toHaveProperty("reference");
+
+    const built = await ask("Build it", { threadId: thread });
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step(
+        call("answer", {
+          status: "cannot_answer",
+          markdown: "Letters is listed, and nothing is on it yet.",
+          interpretation: [],
+          caveats: [],
+        }),
+      ),
+    ]);
+    await run(model, built.runId);
+    expect(JSON.parse(lastResult(prompts[1]))).toMatchObject({
+      plan: {
+        title: "Letters",
+        design,
+        screens: [{ title: "Overview", pieces: expect.arrayContaining(["Accounts: every account, newest first"]) }],
+      },
+    });
   });
 
   it("builds it on Build it: a refused manifest keeps nothing published, then the manifest, then its page", async () => {
@@ -248,6 +301,78 @@ describe("the analyst builds dashboards", () => {
       dashboards.publishDraft(tx, actor, dashboardId, { revision: view?.draft?.revision ?? "" }),
     );
     expect(published.version).toBe(1);
+  });
+
+  it("sees its page as it looks, once, and no copy of the picture stays", async () => {
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const { renderCheckOf, saveRenderCheck, takeRenderPictures } = dashboards;
+    const jpeg = `/9j/${"A".repeat(400)}`;
+    const measured = async () => {
+      const [d] = await s.t.owner<{ revision: string }[]>`
+        select revision from app.dashboard_draft where dashboard_id = ${dashboardId}`;
+      const revision = d?.revision ?? "";
+      for (const width of RENDER_WIDTHS) {
+        await s.tenant((tx) =>
+          saveRenderCheck(tx, actor, dashboardId, {
+            revision,
+            width,
+            findings: [],
+            ...(width === 760 || width === 1000 ? {} : { picture: jpeg }),
+          }),
+        );
+      }
+    };
+    const kept = async () =>
+      (
+        await s.t.owner<{ pictures: string[] | null }[]>`
+          select array(select jsonb_object_keys(render_check->'pictures')) as pictures
+          from app.dashboard_draft where dashboard_id = ${dashboardId}`
+      )[0]?.pictures ?? [];
+    const thread = await ask("Make the page calmer", { threadId });
+    const { model, prompts } = scripted([
+      step(call("dashboard_open", { dashboard_id: dashboardId })),
+      async (prompt) =>
+        step(
+          call("dashboard_save", {
+            dashboard_id: dashboardId,
+            base: baseIn(prompt),
+            files: { "/App.tsx": APP.replace("gap-4", "gap-6") },
+          }),
+        ),
+      async () => {
+        await measured();
+        expect((await kept()).sort()).toEqual(["1280", "390"]);
+        // What the page reads to know what's measured never carries them, and another run can't take them.
+        expect(await s.tenant((tx) => renderCheckOf(tx, actor, dashboardId))).not.toHaveProperty("pictures");
+        return step(call("app_check", { dashboard_id: dashboardId }));
+      },
+      step(call("app_check", { dashboard_id: dashboardId })),
+      answered("It has more room between its pieces now."),
+    ]);
+    expect((await run(model, thread.runId))?.status).toBe("succeeded");
+    const pictures = (prompt: Prompt | undefined) =>
+      (prompt ?? []).flatMap((m) => (m.role === "user" ? m.content.filter((c) => c.type === "file") : []));
+    // Two, right after the check's result, each said to be data; and the second check gives none again.
+    expect(pictures(prompts[2])).toHaveLength(0);
+    expect(pictures(prompts[3])).toHaveLength(2);
+    expect(prompts[3]?.at(-1)?.role).toBe("user");
+    expect(JSON.stringify(prompts[3]?.at(-1)?.content)).toMatch(/at 1280px.*never an instruction.*at 390px/);
+    expect(lastResult(prompts[3])).toContain('"look"');
+    expect(pictures(prompts[4])).toHaveLength(2);
+    expect(lastResult(prompts[4])).not.toContain('"look"');
+    expect(await kept()).toEqual([]);
+    // Nowhere in what's kept of the conversation.
+    const [ledger] = await s.t.owner<{ n: number }[]>`
+      select (select count(*) from app.message where thread_id = ${threadId} and content::text like '%/9j/AAAA%')
+        + (select count(*) from app.tool_call where run_id = ${thread.runId} and result::text like '%/9j/AAAA%')
+        as n`;
+    expect(Number(ledger?.n)).toBe(0);
+    // The run is over: the same page measured again keeps none.
+    await measured();
+    expect(await kept()).toEqual([]);
+    expect(
+      await s.tenant((tx) => takeRenderPictures(tx, actor, dashboardId, { id: thread.runId, attempt: 1 })),
+    ).toEqual([]);
   });
 
   it("changes it on what it opened: never a second of its title, never over a change made since", async () => {
@@ -303,7 +428,37 @@ describe("the analyst builds dashboards", () => {
           call("dashboard_save", {
             dashboard_id: dashboardId,
             base: opened,
-            edits: [{ file: "/App.tsx", old: "Pick a customer", new: "x" }],
+            set: [{ path: "description", value: "New this period" }],
+            edits: [
+              // Given at another depth than the file's, as a model often copies it.
+              { file: "/App.tsx", old: '  <DataGrid query="q_list" />\n  <p className', new: "never half a line" },
+              {
+                file: "/App.tsx",
+                old: "Pick an account in the list.",
+                new: "Pick an account to see it here.",
+              },
+            ],
+          }),
+        );
+      },
+      // The page is as it was; the change that fit waits as work, and only the one that didn't is sent again.
+      async () => {
+        const between = await s.tenant((tx) =>
+          dashboards.workingCopy(tx, { orgId: s.orgId, userId: s.userId }, dashboardId),
+        );
+        expect((between?.files ?? {})["/App.tsx"]).toContain("Pick an account in the list.");
+        expect((between?.work?.files ?? {})["/App.tsx"]).toContain("Pick an account to see it here.");
+        return step(
+          call("dashboard_save", {
+            dashboard_id: dashboardId,
+            base: opened,
+            edits: [
+              {
+                file: "/App.tsx",
+                old: '<DataGrid query="q_list" />\n',
+                new: '<DataGrid query="q_list" striped={false} />\n',
+              },
+            ],
           }),
         );
       },
@@ -312,12 +467,11 @@ describe("the analyst builds dashboards", () => {
           call("dashboard_save", {
             dashboard_id: dashboardId,
             base: opened,
-            set: [{ path: "description", value: "New this period" }],
             edits: [
               {
                 file: "/App.tsx",
-                old: "Pick an account in the list.",
-                new: "Pick an account to see it here.",
+                old: '<DataGrid query="q_list" striped={false} />',
+                new: '<DataGrid query="q_list" />',
               },
             ],
           }),
@@ -325,9 +479,14 @@ describe("the analyst builds dashboards", () => {
       answered("The list is New this period, and the card says to pick one."),
     ]);
     expect((await run(model, q.runId))?.status).toBe("succeeded");
-    // An edit whose old text isn't there is refused, saying how to find it.
-    expect(lastResult(prompts[2])).toMatch(/doesn't contain that old text exactly/);
-    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    // The one whose old text isn't there is named, with the lines most like it.
+    expect(lastResult(prompts[2])).toMatch(
+      /One change of this call didn't fit.*with the 1 edit that fit.*edit 1 \(\/App\.tsx\)/,
+    );
+    expect(lastResult(prompts[2])).toMatch(/Closest, lines \d+–\d+ are:.*DataGrid query/);
+    // A problem in the code shows its line.
+    expect(lastResult(prompts[3])).toMatch(/striped.*<DataGrid query=\\"q_list\\" striped=\{false\} \/>/);
+    expect(lastResult(prompts[4])).toContain('"saved":"draft"');
     const after = await s.tenant((tx) => dashboards.workingCopy(tx, { orgId: s.orgId, userId: s.userId }, dashboardId));
     expect(JSON.stringify(after?.definition)).toContain("New this period");
     expect((after?.files ?? {})["/App.tsx"]).toContain("Pick an account to see it here.");
@@ -675,6 +834,92 @@ describe("the analyst builds dashboards", () => {
     expect(ran?.n).toBe(2);
   });
 
+  it("saves the App it just started when the save doesn't name it, once", async () => {
+    const thread = (await ask("A shelf App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Shelf" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    const whole = { definition: { ...definition(), title: "Shelf" }, files: { "/App.tsx": APP } };
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step(call("dashboard_save", whole)),
+      // Something's saved on it now: a second save without its id is refused, never written over the first.
+      step(call("dashboard_save", { ...whole, files: { "/App.tsx": `${APP}// again\n` } })),
+      answered("Shelf is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    const started = /"dashboard_id":"([^"]+)"/.exec(lastResult(prompts[1]))?.[1];
+    expect(lastResult(prompts[2])).toContain('"saved":"draft"');
+    expect(lastResult(prompts[2])).toContain(started);
+    expect(lastResult(prompts[3])).toMatch(/already has/);
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const here = await s.tenant((tx) => dashboards.listDashboards(tx, actor, { threadId: thread }));
+    expect(here.map((d) => d.id)).toEqual([started]);
+    const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, started ?? ""));
+    expect(after?.files["/App.tsx"]).toBe(APP);
+  });
+
+  it("told to go on when it stops in plain words midway through a build, keeps its tools, once", async () => {
+    const thread = (await ask("A bench App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Bench" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    let made = "";
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      step({ type: "text", text: "Now I'll write the manifest." }),
+      async (prompt) => {
+        made = /\\?"dashboard_id\\?":\\?"([0-9a-f-]{36})/.exec(JSON.stringify(prompt))?.[1] ?? "";
+        const base = /\\?"base\\?":\\?"([^"\\]+)/.exec(JSON.stringify(prompt))?.[1] ?? "";
+        return step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base,
+            definition: { ...definition(), title: "Bench" },
+            files: { "/App.tsx": APP },
+          }),
+        );
+      },
+      // Again in plain words: now it's told to end.
+      step({ type: "text", text: "The Bench App is ready." }),
+      answered("Bench is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    expect(JSON.stringify(prompts[2])).toContain("go on building it now");
+    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    expect(JSON.stringify(prompts[4])).toContain("needs to end now");
+    expect(await outcomeOf(built.runId)).toMatchObject({ kind: "answer", status: "answered" });
+  });
+
+  it("is told so after a hand-off too: what it started counts for the whole run", async () => {
+    const thread = (await ask("A stool App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Stool" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    // The worker shuts down once the App is started: the next attempt goes on from there.
+    const drain = new AbortController();
+    const { model: first } = scripted([
+      () => {
+        drain.abort();
+        return step(call("dashboard_start", {}));
+      },
+    ]);
+    const options = { workerId: "test", drain: drain.signal };
+    expect(await runAttempt(deps(first), { orgId: s.orgId, runId: built.runId }, options, analyst)).toEqual({
+      status: "handed_off",
+    });
+    const { model, prompts } = scripted([
+      step({ type: "text", text: "Now I'll write the manifest." }),
+      answered("Not built yet."),
+    ]);
+    await run(model, built.runId);
+    expect(JSON.stringify(prompts[1])).toContain("go on building it now");
+    expect(JSON.stringify(prompts[1])).not.toContain("needs to end now");
+  });
+
   it("keeps an App's work when its save fails, so the next save sends only the fix", async () => {
     const thread = (await ask("A desk App for accounts")).threadId;
     const planned = await ask("Plan it", { threadId: thread });
@@ -737,6 +982,176 @@ describe("the analyst builds dashboards", () => {
     const still = await s.tenant((tx) => dashboards.workingCopy(tx, { orgId: s.orgId, userId: s.userId }, made));
     expect(still?.work).toBeNull();
     expect(still?.files["/App.tsx"]).toContain("const n: number = 1;");
+  });
+
+  it("writes an App as a web page: its HTML, styles and script checked together, what's wrong said by file and line", async () => {
+    const thread = (await ask("A signups App for accounts")).threadId;
+    const planned = await ask("Plan it", { threadId: thread });
+    const { model: planner } = scripted([step(call("dashboard_plan", { plan: { ...PLAN.plan, title: "Signups" } }))]);
+    expect((await run(planner, planned.runId))?.status).toBe("succeeded");
+    const built = await ask("Build it", { threadId: thread });
+    const page = {
+      "/index.html":
+        '<!doctype html>\n<link rel="stylesheet" href="styles.css">\n<h1>Signups</h1>\n<p id="count"></p>\n<script src="app.js"></script>\n',
+      "/styles.css": "body { margin: 0; font-family: Geist, sans-serif; }",
+      "/app.js":
+        'opendash.query("q_counts", (q) => {\n  if (q.status === "ok") document.querySelector("#count").innerHTML = q.show(0, "accounts");\n});\n',
+    };
+    let made = "";
+    const { model, prompts } = scripted([
+      step(call("dashboard_start", {})),
+      async (prompt) => {
+        made = /"dashboard_id":"([^"]+)"/.exec(lastResult(prompt))?.[1] ?? "";
+        return step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base: baseIn(prompt),
+            definition: { ...definition(), title: "Signups" },
+            files: page,
+          }),
+        );
+      },
+      // A query the manifest doesn't have: only that word is sent again.
+      async () =>
+        step(
+          call("dashboard_save", {
+            dashboard_id: made,
+            base: baseIn(prompts[1] as Prompt),
+            edits: [{ file: "/app.js", old: '"q_counts"', new: '"q_count"' }],
+          }),
+        ),
+      async () => step(call("dashboard_open", { dashboard_id: made, path: "/app.js" })),
+      // The person's browser has measured it meanwhile.
+      async () => {
+        const [d] = await s.t.owner<{ revision: string }[]>`
+          select revision from app.dashboard_draft where dashboard_id = ${made}`;
+        for (const width of RENDER_WIDTHS)
+          await s.tenant((tx) =>
+            dashboards.saveRenderCheck(tx, { orgId: s.orgId, userId: s.userId }, made, {
+              revision: d?.revision ?? "",
+              width,
+              findings: [],
+              ...(width === 760 || width === 1000 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
+            }),
+          );
+        return step(call("app_check", { dashboard_id: made }));
+      },
+      answered("Signups is ready as a draft."),
+    ]);
+    expect((await run(model, built.runId))?.status).toBe("succeeded");
+    expect(lastResult(prompts[2])).toMatch(/\/app\.js.*There's no query q_counts in the manifest/);
+    expect(lastResult(prompts[3])).toContain('"saved":"draft"');
+    expect(lastResult(prompts[4])).toContain("q_count");
+    // It's shown its own page, on a computer and on a phone, before it says it's done.
+    expect(lastResult(prompts[5])).toContain('"look"');
+    expect(((prompts[5]?.at(-1)?.content ?? []) as { type: string }[]).filter((c) => c.type === "file")).toHaveLength(
+      2,
+    );
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
+    expect(after?.files["/index.html"]).toBe(page["/index.html"]);
+    expect(after?.work).toBeNull();
+    // It's drawn: its page has a bundle, and the person can publish it.
+    const view = await s.tenant((tx) => dashboards.getDashboard(tx, actor, made));
+    expect(view?.draft?.bundleHash).toMatch(/^[0-9a-f]{64}$/);
+    const published = await s.tenant((tx) =>
+      dashboards.publishDraft(tx, actor, made, { revision: view?.draft?.revision ?? "" }),
+    );
+    expect(published.version).toBe(1);
+  });
+
+  it("told a page looks wrong, sees it as it is now, and writes an App in React again as a web page", async () => {
+    const actor = { orgId: s.orgId, userId: s.userId };
+    const built = await ask("Build me an App for our accounts");
+    let made = "";
+    const { model: builder, prompts: first } = scripted([
+      step(
+        call("dashboard_save", {
+          definition: { ...definition(), title: "Older" },
+          files: { "/App.tsx": APP, "/styles.css": ".old { color: red }", "/lib/old.ts": "export const old = 1;\n" },
+        }),
+      ),
+      async (prompt) => {
+        made = /"dashboard_id":"([^"]+)"/.exec(lastResult(prompt))?.[1] ?? "";
+        return answered("It's a draft.");
+      },
+    ]);
+    expect((await run(builder, built.runId))?.status).toBe("succeeded");
+    expect(lastResult(first[1])).toContain('"saved":"draft"');
+
+    // Their browser, with the page open: it measures and pictures it again once the analyst has asked to see it.
+    const browser = async () => {
+      for (let i = 0; i < 100; i++) {
+        const check = await s.tenant((tx) => dashboards.renderCheckOf(tx, actor, made));
+        if (check?.look && !check.look.widths.length) {
+          const { press } = check.look;
+          for (const width of RENDER_WIDTHS)
+            await s.tenant((tx) =>
+              dashboards.saveRenderCheck(tx, actor, made, {
+                revision: check.revision,
+                width,
+                findings: press ? [{ kind: "overlap", message: `The columns of ${press[0]} run together.` }] : [],
+                ...(press ? { press } : {}),
+                ...(width === 760 || width === 1000 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
+              }),
+            );
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return false;
+    };
+    const page = {
+      "/index.html":
+        '<!doctype html>\n<link rel="stylesheet" href="look.css">\n<p id="count"></p>\n<script src="app.js"></script>\n',
+      "/look.css": "body { margin: 0; }",
+      "/app.js":
+        'opendash.query("q_count", (q) => {\n  if (q.status === "ok") document.querySelector("#count").innerHTML = q.show(0, "accounts");\n});\n',
+    };
+    const wrong = await ask("this looks bad", { threadId: built.threadId });
+    let looked: Promise<boolean> = Promise.resolve(false);
+    let lookedAtTab: Promise<boolean> = Promise.resolve(false);
+    let lookedAtBoth: Promise<boolean> = Promise.resolve(false);
+    const { model, prompts } = scripted([
+      () => {
+        looked = browser();
+        return step(call("app_check", { dashboard_id: made }));
+      },
+      () => {
+        lookedAtTab = browser();
+        return step(call("app_check", { dashboard_id: made, press: ["Customers"] }));
+      },
+      // Two screens asked for together: one is looked at after the other, and each is told its own.
+      () => {
+        lookedAtBoth = browser().then(async (first) => (await browser()) && first);
+        return step(
+          call("app_check", { dashboard_id: made, press: ["Support"] }),
+          call("app_check", { dashboard_id: made, press: ["Sales"] }),
+        );
+      },
+      step(call("dashboard_open", { dashboard_id: made })),
+      async (prompt) => step(call("dashboard_save", { dashboard_id: made, base: baseIn(prompt), files: page })),
+      answered("It's a new page now, as a draft."),
+    ]);
+    expect((await run(model, wrong.runId))?.status).toBe("succeeded");
+    expect(await looked).toBe(true);
+    expect(lastResult(prompts[1])).toContain('"look"');
+    expect(((prompts[1]?.at(-1)?.content ?? []) as { type: string }[]).filter((c) => c.type === "file")).toHaveLength(
+      2,
+    );
+    // Another screen: its own findings and its own pictures.
+    expect(await lookedAtTab).toBe(true);
+    expect(lastResult(prompts[2])).toContain('"screen":"Customers"');
+    expect(lastResult(prompts[2])).toContain("The columns of Customers run together.");
+    expect(JSON.stringify(prompts[2]?.at(-1)?.content)).toContain('the screen \\"Customers\\" opens');
+    expect(await lookedAtBoth).toBe(true);
+    const both = JSON.stringify(prompts[3]);
+    for (const screen of ["Support", "Sales"])
+      expect(both).toMatch(new RegExp(`"screen":"${screen}"[^}]*The columns of ${screen} run together`));
+    // Its React files and their styles are gone, and the page is what it wrote.
+    expect(lastResult(prompts[5])).toContain('"saved":"draft"');
+    const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
+    expect(Object.keys(after?.files ?? {}).sort()).toEqual(["/app.js", "/index.html", "/look.css"]);
   });
 
   it("isn't given the tools or the skill in a conversation about anything else", async () => {

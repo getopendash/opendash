@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { checkParts } from "../src/check/check";
 import { candidatesOf, stylesProblems } from "../src/check/css";
-import { SUPPORT_DESK_FILES, supportDeskManifest } from "../src/examples";
+import { API_CALLS_FILES, SUPPORT_DESK_FILES, supportDeskManifest } from "../src/examples";
 import { proof } from "./fixtures/proof";
 
 const definition = proof;
@@ -52,6 +52,77 @@ describe("an App's check", () => {
       expect.stringMatching(/loads nothing from outside/),
     ]);
     expect(stylesProblems(".a { background: url(data:image/png;base64,AAA) }")).toEqual([]);
+  });
+
+  it("lets a stylesheet use a drawing on its own page, and nothing that only looks like one", () => {
+    for (const ok of [
+      ".a { fill: url(#fade); mask: url('#cut-out') }",
+      '.a { filter: url( "#soft" ) }',
+      `.a { background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>") }`,
+      '.a::after { content: "url("; } /* url( is how a picture is named */ .b { color: red }',
+      ".a::after { content: 'it\\'s url(https://x.test/i.png)'; }",
+    ])
+      expect(stylesProblems(ok), ok).toEqual([]);
+    for (const no of [
+      ".a { fill: url(#fade); background: url(https://x.test/i.png) }",
+      ".a { background: url(https://x.test/#fade) }",
+      ".a { background: url('//x.test/i.png#fade') }",
+      ".a { background: url(#fade/../../i.png) }",
+      ".a { background: url(#\\2f x) }",
+      ".a { background: url(\\68ttps://x.test) }",
+      '.a { background: url("https://x.test/a\'b") }',
+      ".a { background: url(/app-frame/r/x/runtime.js) }",
+      ".a { background: url() }",
+      // Text and comments end where the browser ends them, so nothing after one hides in it.
+      '.a::after { content: "x" } .b { background: url(https://x.test/i.png) } .c::after { content: "y" }',
+      '/* "a */ .b { background: url(https://x.test/i.png) } /* " */',
+      '.a::after { content: "x\n} .b { background: url(https://x.test/i.png) } "',
+      '.a::after { content: "x\r} .b { background: url(https://x.test/i.png) } "',
+      '.a::after { content: "x\f} .b { background: url(https://x.test/i.png) } "',
+    ])
+      expect(stylesProblems(no), no).toHaveLength(1);
+  });
+
+  it("has an App that stops before its page is there say why, and one that starts say nothing", async () => {
+    const run = async (top: string) => {
+      const source = `${top}\nexport default function App() { return <main>Hello</main>; }`;
+      const r = await checkParts({ files: { "/App.tsx": source }, definition: definition() });
+      expect(r.errors).toEqual([]);
+      const said: string[] = [];
+      const window = {
+        __OD_APP__: {
+          registerApp: () => said.push("started"),
+          appFailed: (e: Error) => said.push(e.message),
+          jsxDevRuntime: {},
+        },
+      };
+      new Function("window", r.bundle ?? "")(window);
+      return said;
+    };
+    expect(await run("")).toEqual(["started"]);
+    expect(await run('const names = new Map<string, string>(); names.get("a")!.trim();')).toEqual([
+      expect.stringMatching(/undefined/),
+    ]);
+  });
+
+  it("takes the App's own colours: in a class, a style, a drawing, and over the theme's variables", async () => {
+    const r = await checkParts({
+      files: {
+        "/App.tsx": `export default function App() {
+  return <main className="bg-[#0b3d2e] text-amber-300" style={{ borderColor: "rgb(11 61 46)" }}><svg><rect fill="#ffb84d" width={4} height={4} /></svg></main>;
+}`,
+        "/styles.css": ":root:root { --chart-1: #0b6e4f; }",
+      },
+      definition: definition(),
+    });
+    expect(r.errors).toEqual([]);
+    expect(r.bundle).toContain("0b3d2e");
+    expect(r.bundle).toContain("--chart-1");
+  });
+
+  it("builds the API's example, each call as the skill shows it", async () => {
+    const r = await checkParts({ files: API_CALLS_FILES, definition: supportDeskManifest("c") });
+    expect(r.errors).toEqual([]);
   });
 
   it("finds class names in its code", () => {

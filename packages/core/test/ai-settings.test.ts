@@ -83,7 +83,9 @@ describe("OpenDash, the deployment's own", () => {
     expect(opendash).toMatchObject({ state: "working", via: "direct", message: null });
     expect(opendash?.models.map((m) => [m.id, m.picked])).toEqual([
       ["claude-sonnet-5-5", true],
+      ["claude-sonnet-5-6", true],
       ["claude-opus-5-5", true],
+      ["claude-opus-5-6", true],
       ["claude-haiku-5-5", true],
       ["claude-fable-5-1", true],
     ]);
@@ -100,12 +102,7 @@ describe("OpenDash, the deployment's own", () => {
     // Through a gateway it can run every allowlisted model; only the measured ones start ticked.
     const gw = (await view(GATEWAY)).providers.find((p) => p.kind === "opendash");
     expect(gw?.via).toBe("gateway");
-    expect(gw?.models.filter((m) => m.picked).map((m) => m.maker)).toEqual([
-      "anthropic",
-      "anthropic",
-      "anthropic",
-      "anthropic",
-    ]);
+    expect(gw?.models.filter((m) => m.picked).map((m) => m.maker)).toEqual(Array(6).fill("anthropic"));
     expect(gw?.models.find((m) => m.id === "gpt-6.1-sol")).toMatchObject({ picked: false, measured: null });
   });
 

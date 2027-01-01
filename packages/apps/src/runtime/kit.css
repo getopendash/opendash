@@ -14,12 +14,7 @@ body {
 body {
   background: var(--background);
   color: var(--foreground);
-  font:
-    13.5px / 1.5 ui-sans-serif,
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
+  font: 13.5px / 1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
 }
@@ -34,6 +29,7 @@ select {
   outline-offset: 1px;
   border-radius: 4px;
 }
+/* ---- pieces ---- Above: the page's ground, which a free page's own CSS replaces. Below: the kit's own pieces. */
 .od-tabs {
   display: flex;
   gap: 2px;
@@ -271,10 +267,13 @@ select {
 
 .od-value {
   all: unset;
-  cursor: pointer;
   border-radius: 3px;
 }
-.od-value:hover {
+button.od-value,
+[data-od-figure] {
+  cursor: pointer;
+}
+:is(button, [data-od-figure]).od-value:hover {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
@@ -423,6 +422,7 @@ select {
   margin: 0;
   padding: 10px 12px;
   color: var(--danger);
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -577,7 +577,7 @@ select {
 .od-check {
   width: 15px;
   height: 15px;
-  border: 1px solid var(--field-border);
+  border: 1px solid color-mix(in srgb, var(--foreground) 60%, transparent);
   border-radius: 4px;
   display: inline-grid;
   place-items: center;
@@ -746,12 +746,7 @@ select {
   white-space: nowrap;
 }
 .od-grid-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  min-height: 28px;
+  margin-bottom: 8px;
 }
 .od-chips {
   display: flex;
@@ -845,9 +840,13 @@ select {
   height: 12px;
   fill: currentColor;
 }
+.od-inview {
+  position: sticky;
+  left: 0;
+}
 .od-filter-panel {
-  border-bottom: 1px solid var(--separator);
-  background: var(--surface-secondary);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   padding: 10px 12px;
   display: grid;
   gap: 8px;
@@ -1105,6 +1104,9 @@ select {
   font-size: 11.5px;
   color: var(--muted);
 }
+.od-source[hidden] {
+  display: none;
+}
 .od-source-text {
   min-width: 0;
   overflow: hidden;
@@ -1262,7 +1264,6 @@ select {
 }
 .od-person-none {
   color: var(--muted);
-  font-style: italic;
 }
 .od-avatar[data-tone="1"] {
   background: color-mix(in oklab, var(--chart-1) 26%, var(--surface));
@@ -1284,6 +1285,15 @@ select {
 }
 
 /* ---- working in it: a list's owner, status, follow-up and note -------------------------------------------- */
+/* One line in its row; a note of several is whole in the row's ⋯. */
+textarea.od-work-note {
+  display: block;
+  width: 100%;
+  line-height: 24px;
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+}
 .od-work-select,
 .od-work-date,
 .od-work-note {
@@ -1395,10 +1405,18 @@ select {
   box-shadow: -1px 0 0 var(--separator);
 }
 .od-tr.od-selected .od-pin {
-  background: var(--accent-soft);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
 }
 .od-tr.od-clickable:hover .od-pin {
   background: var(--surface-secondary);
+}
+[data-pinned]:not([data-narrow]) .od-pin + .od-pin {
+  box-shadow: none;
+}
+/* Pinned only where that leaves the data room: on a phone, or beside long actions, they scroll with the rest. */
+[data-narrow] .od-pin-wide {
+  transform: none;
+  box-shadow: none;
 }
 .od-th.od-th-static {
   cursor: default;
@@ -1488,8 +1506,15 @@ select {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
+  font: inherit;
   font-size: 13px;
   white-space: pre-wrap;
+}
+textarea.od-work-card-note {
+  width: 100%;
+  resize: vertical;
+  background: transparent;
+  color: inherit;
 }
 .od-work-card-history {
   display: grid;

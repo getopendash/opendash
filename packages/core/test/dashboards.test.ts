@@ -7,7 +7,7 @@ import type { Definition } from "@opendash/apps/dashboard";
 import { sql, uuidv7 } from "@opendash/db";
 import { createOrg } from "@opendash/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type DashboardQueryJob, dashboards, memberLeft, setColumnSensitivity } from "../src";
+import { type DashboardQueryJob, dashboards, finalizeRun, memberLeft, setColumnSensitivity } from "../src";
 
 import { member, verifiedSource } from "./helpers/checks";
 import type { LearnedSource } from "./helpers/learned-source";
@@ -281,6 +281,45 @@ describe("a page's queries", () => {
     const [month] = (await ask(maya(), [bar])) as Extract<dashboards.DashboardAnswer, { status: "ok" }>[];
     expect(month?.result.columns.map((c) => c.name)).toEqual(expect.arrayContaining(["id", "name", "country"]));
     expect(month?.result.total).toBe(await accountsBetween("2026-03-01", "2026-04-01", "US"));
+  });
+
+  it("sort and search a number's rows over all of them, in the columns listed alone", async () => {
+    const landed = async (ask_: dashboards.DashboardRequest) => {
+      await ask(maya(), [ask_]);
+      await drain();
+      const [got] = (await ask(maya(), [ask_])) ?? [];
+      if (got?.status !== "ok") throw new Error(JSON.stringify(got));
+      return got;
+    };
+    const names = (a: Awaited<ReturnType<typeof landed>>) =>
+      a.result.columns.find((c) => c.name === "name")?.values as string[];
+    const drill = { drill: "q_count", filters: { f_country: ["US"] } };
+    const all = await landed({ id: "a", ...drill, sort: "-name" });
+    expect(all.searchable).toBe(true);
+    expect(names(all)).toEqual([...names(all)].sort().reverse());
+    const word = (names(all)[0] as string).split(" ")[0] as string;
+    const found = await landed({ id: "b", ...drill, search: word });
+    expect(found.result.total).toBeGreaterThan(0);
+    expect(found.result.total).toBeLessThan(all.result.total);
+    expect(names(found).every((n) => n.toLowerCase().includes(word.toLowerCase()))).toBe(true);
+    expect(await ask(maya(), [{ id: "c", ...drill, sort: "-industry" }])).toMatchObject([{ status: "failed" }]);
+    expect(await ask(maya(), [{ id: "d", ...drill, measure: "made_up" }])).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("count a key without handing it over beside rows that don't list it", async () => {
+    const catalog = await s.tenant((tx) => dashboards.dashboardCatalog(tx, s.orgId, s.connectionId));
+    if (!catalog) throw new Error("There's no catalog.");
+    const columns = (grant: object, select: string[]) =>
+      dashboards
+        .compileQuery(
+          { from: "accounts", select },
+          { datasets: { accounts: { columns: ["id", "country"], ...grant } } },
+          catalog,
+        )
+        .columns.map((c) => c.name);
+    expect(columns({}, ["country"])).toEqual(["country", "id"]);
+    expect(columns({ hideKey: true }, ["country"])).toEqual(["country"]);
+    expect(columns({ hideKey: true }, ["id", "country"])).toEqual(["id", "country"]);
   });
 
   it("say a page past the last is past it, never that nothing matched", async () => {
@@ -939,25 +978,27 @@ describe("work that doesn't build yet (apps as code)", () => {
       files: { "/App.tsx": "export default () => null" },
     });
     // Nothing saved yet: kept on "no draft".
-    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "First")))).toBe(true);
+    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "First"), null))).toBe(true);
     const kept = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work;
     expect(kept?.definition).toMatchObject({ title: "First" });
     expect(kept?.definition).not.toHaveProperty("pages");
     expect(kept?.definition).not.toHaveProperty("nav");
     // Not someone else's.
-    expect(await s.tenant((tx) => keepWork(tx, asBob(), id, work("0@none", "Bob's")))).toBe(false);
+    expect(await s.tenant((tx) => keepWork(tx, asBob(), id, work("0@none", "Bob's"), kept?.id ?? null))).toBe(false);
     // A save lands: work begun on "no draft" is stale and isn't kept over it.
     expect(
       await s.tenant((tx) =>
         saveDraft(tx, maya(), id, { definition: { ...definition(s.connectionId), title: "Saved" }, baseVersion: 0 }),
       ),
     ).toMatchObject({ ok: true });
-    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "Stale")))).toBe(false);
+    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work("0@none", "Stale"), kept?.id ?? null))).toBe(false);
     const after = await s.tenant((tx) => workingCopy(tx, maya(), id));
     expect(after?.work).toBeNull();
     expect(after?.definition?.title).toBe("Saved");
     // Work begun on the saved draft is kept.
-    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work(baseOf(after as never), "On the draft")))).toBe(true);
+    expect(await s.tenant((tx) => keepWork(tx, maya(), id, work(baseOf(after as never), "On the draft"), null))).toBe(
+      true,
+    );
     expect((await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work?.definition).toMatchObject({
       title: "On the draft",
     });
@@ -968,17 +1009,38 @@ describe("work that doesn't build yet (apps as code)", () => {
       "/App.tsx": "x".repeat(50_000),
       ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`/P${i}.tsx`, "y".repeat(50_000)])),
     };
+    const now = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work?.id ?? null;
     for (const files of [many, long]) {
-      expect(await s.tenant((tx) => keepWork(tx, maya(), id, { ...work(onDraft, "Too big"), files }))).toBe(false);
+      expect(await s.tenant((tx) => keepWork(tx, maya(), id, { ...work(onDraft, "Too big"), files }, now))).toBe(false);
     }
     expect((await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work?.definition).toMatchObject({
       title: "On the draft",
     });
   });
+
+  it("goes on only from the work it read: of two saves at once, the later is told, never kept over the first", async () => {
+    const { keepWork, workingCopy } = dashboards;
+    const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Two at once" }));
+    const work = (title: string) => ({
+      base: "0@none",
+      definition: { ...definition(s.connectionId), title },
+      files: { "/App.tsx": "export default () => null" },
+    });
+    const keep = (title: string, over: string | null) => s.tenant((tx) => keepWork(tx, maya(), id, work(title), over));
+    const read = async () => (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.work;
+    // Both read "nothing kept", then both try to keep theirs, together.
+    expect((await Promise.all([keep("One", null), keep("Two", null)])).sort()).toEqual([false, true]);
+    const first = await read();
+    expect(first?.id).toEqual(expect.any(String));
+    // One that has read it goes on from it, once.
+    expect(await keep("Next", first?.id ?? null)).toBe(true);
+    expect(await keep("Late", first?.id ?? null)).toBe(false);
+    expect((await read())?.definition).toMatchObject({ title: "Next" });
+  });
 });
 
 describe("the render check (apps as code)", () => {
-  it("keeps what the browser measured for the draft's own revision, three widths at most, until the next save", async () => {
+  it("keeps what the browser measured for the draft's own revision, four widths at most, until the next save", async () => {
     const { renderCheckOf, saveRenderCheck } = dashboards;
     const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Measured" }));
     const save = (title: string, at: string | null) =>
@@ -1000,12 +1062,13 @@ describe("the render check (apps as code)", () => {
       ]),
     ).toBe(true);
     expect(await keep(first.revision, 760)).toBe(true);
+    expect(await keep(first.revision, 1000)).toBe(true);
     expect(await keep(first.revision, 1280)).toBe(true);
-    // A fourth width, and an older revision, are dropped.
+    // A fifth width, and an older revision, are dropped.
     expect(await keep(first.revision, 1440)).toBe(false);
     expect(await keep("not-its-revision", 390)).toBe(false);
     const check = await s.tenant((tx) => renderCheckOf(tx, maya(), id));
-    expect(Object.keys(check?.widths ?? {}).sort()).toEqual(["1280", "390", "760"]);
+    expect(Object.keys(check?.widths ?? {}).sort()).toEqual(["1000", "1280", "390", "760"]);
     expect(check?.widths["390"]?.findings).toEqual([{ kind: "overlap", message: "A and B overlap at 390px." }]);
     // Only its owner reads or writes it.
     await expect(s.tenant((tx) => renderCheckOf(tx, asBob(), id))).rejects.toMatchObject({ code: "not_found" });
@@ -1013,6 +1076,177 @@ describe("the render check (apps as code)", () => {
     const at = (await s.tenant((tx) => dashboards.workingCopy(tx, maya(), id)))?.draftAt ?? null;
     expect(await save("Two", at)).toMatchObject({ ok: true });
     expect(await s.tenant((tx) => renderCheckOf(tx, maya(), id))).toBeNull();
+  });
+});
+
+describe("the render check's pictures", () => {
+  it("are kept for the run that saved the draft while it works, taken once, by it alone", async () => {
+    const { saveRenderCheck, takeRenderPictures, workingCopy } = dashboards;
+    const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Seen" }));
+    const [run, other] = [uuidv7(), uuidv7()];
+    const thread = uuidv7();
+    const message = uuidv7();
+    await s.t.owner`insert into app.thread (org_id, id, connection_id, created_by, title, channel, visibility)
+      values (${s.orgId}, ${thread}, ${s.connectionId}, ${s.userId}, 'Seen', 'web', 'private')`;
+    await s.t.owner`insert into app.message (org_id, id, thread_id, seq, role, author_id, content, text)
+      values (${s.orgId}, ${message}, ${thread}, 1, 'user', ${s.userId},
+        ${s.t.owner.json({ role: "user", content: "Build it" })}, 'Build it')`;
+    const status = (to: string) => s.t.owner`update app.run set status = ${to} where id = ${run}`;
+    await s.t
+      .owner`insert into app.run (org_id, id, thread_id, connection_id, trigger, input_message_id, model, status, attempt)
+      values (${s.orgId}, ${run}, ${thread}, ${s.connectionId}, 'user', ${message}, 'claude-haiku-5-5', 'running', 1)`;
+    const saved = async (title: string, runId?: string) => {
+      const at = (await s.tenant((tx) => workingCopy(tx, maya(), id)))?.draftAt ?? null;
+      const r = await s.tenant((tx) =>
+        saveDraft(tx, maya(), id, {
+          definition: { ...definition(s.connectionId), title },
+          baseVersion: 0,
+          baseDraftAt: at,
+          ...(runId ? { runId } : {}),
+        }),
+      );
+      if (!r.ok) throw new Error("didn't save");
+      return r.revision;
+    };
+    const jpeg = "/9j/4AAQSkZJRg==";
+    const keep = (revision: string, width: number, picture = jpeg) =>
+      s.tenant((tx) => saveRenderCheck(tx, maya(), id, { revision, width, findings: [], picture }));
+    const take = (runId = run, attempt = 1) =>
+      s.tenant((tx) => takeRenderPictures(tx, maya(), id, { id: runId, attempt }));
+    const kept = async () =>
+      (await s.t.owner`select render_check ? 'pictures' as kept from app.dashboard_draft where dashboard_id = ${id}`)[0]
+        ?.kept;
+
+    const first = await saved("One", run);
+    await keep(first, 390);
+    await keep(first, 1280);
+    // Not a JPEG in base64: its measurement is kept, not it.
+    expect(await keep(first, 760, "data:text/html,<script>")).toBe(true);
+    await expect(s.tenant((tx) => takeRenderPictures(tx, asBob(), id, { id: run, attempt: 1 }))).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(await take()).toEqual([
+      { width: 1280, data: jpeg },
+      { width: 390, data: jpeg },
+    ]);
+    expect(await take()).toEqual([]);
+    // Asked for by another run, or by an attempt that lost it: not given, and left for the one they're for.
+    await keep(first, 390);
+    expect(await take(other)).toEqual([]);
+    expect(await take(run, 0)).toEqual([]);
+    expect(await take()).toEqual([{ width: 390, data: jpeg }]);
+    // Saved again: the picture of what was there goes with it.
+    await keep(first, 390);
+    const second = await saved("Two", run);
+    expect(await take()).toEqual([]);
+    // The run over, or the draft the person's own save: none is kept.
+    await status("succeeded");
+    await keep(second, 390);
+    expect(await take()).toEqual([]);
+    await status("running");
+    await keep(await saved("Mine"), 390);
+    expect(await take()).toEqual([]);
+    // A measurement coming in while the run saves waits for the run first, never holding the dashboard: no deadlock.
+    const third = await saved("Three", run);
+    let coming: Promise<boolean> | undefined;
+    await s.t.owner.begin(async (own) => {
+      await own`select 1 from app.run where id = ${run} for no key update`;
+      coming = keep(third, 1280);
+      await new Promise((r) => setTimeout(r, 200));
+      await own`select 1 from app.dashboard where id = ${id} for update nowait`;
+    });
+    expect(await coming).toBe(true);
+    expect((await take()).map((p) => p.width)).toEqual([1280]);
+    // Ended without having looked (stopped, timed out): the pictures go with the run.
+    await keep(await saved("Four", run), 390);
+    expect(await kept()).toBe(true);
+    await finalizeRun(s.deps, { orgId: s.orgId, id: run, attempt: 1 } as never, "cancelled", {
+      kind: "no_answer",
+      reason: "Stopped.",
+    });
+    expect(await kept()).toBe(false);
+
+    // A later run asks to see the draft as it is, which an earlier one saved: measured before, it's looked at again.
+    const { askForLook, renderCheckOf } = dashboards;
+    const look = (runId: string, attempt = 1) => s.tenant((tx) => askForLook(tx, maya(), id, { id: runId, attempt }));
+    const check = () => s.tenant((tx) => renderCheckOf(tx, maya(), id));
+    const [now] = await s.t.owner`select revision from app.dashboard_draft where dashboard_id = ${id}`;
+    const four = now?.revision as string;
+    const elsewhere = uuidv7();
+    await s.t.owner`insert into app.thread (org_id, id, connection_id, created_by, title, channel, visibility)
+      values (${s.orgId}, ${elsewhere}, ${s.connectionId}, ${s.userId}, 'Looks', 'web', 'private')`;
+    await s.t
+      .owner`insert into app.run (org_id, id, thread_id, connection_id, trigger, input_message_id, model, status, attempt)
+      values (${s.orgId}, ${other}, ${elsewhere}, ${s.connectionId}, 'user', ${message}, 'claude-haiku-5-5', 'queued', 1)`;
+    const setOther = (to: string) => s.t.owner`update app.run set status = ${to} where id = ${other}`;
+    // Not working yet: nothing is asked for, and nothing would be kept.
+    expect(await look(other)).toBe(false);
+    await setOther("running");
+    expect(await look(other, 0)).toBe(false);
+    await expect(s.tenant((tx) => askForLook(tx, asBob(), id, { id: other, attempt: 1 }))).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(await look(other)).toBe(true);
+    expect((await check())?.look).toEqual({ run: other, widths: [] });
+    await s.tenant((tx) =>
+      saveRenderCheck(tx, maya(), id, { revision: four, width: 390, findings: [], unsettled: true }),
+    );
+    expect((await check())?.look?.widths).toEqual([]);
+    await keep(four, 390);
+    await keep(four, 1280);
+    expect((await check())?.look?.widths).toEqual([390, 1280]);
+    // Asked again, it's the same look; the run that saved it has no claim on what it shows.
+    expect(await look(other)).toBe(true);
+    expect(await take()).toEqual([]);
+    expect((await take(other)).map((x) => x.width)).toEqual([1280, 390]);
+    expect(await take(other)).toEqual([]);
+    // Over without having looked: its pictures and its asking go with it.
+    await keep(four, 390);
+    expect(await kept()).toBe(true);
+    await finalizeRun(s.deps, { orgId: s.orgId, id: other, attempt: 1 } as never, "cancelled", {
+      kind: "no_answer",
+      reason: "Stopped.",
+    });
+    expect(await kept()).toBe(false);
+    expect((await check())?.look).toBeUndefined();
+    // While the run that saved it works, its pictures are its own.
+    await status("running");
+    await saved("Five", run);
+    await setOther("running");
+    expect(await look(other)).toBe(false);
+    expect(await look(run)).toBe(false);
+
+    // Another screen of it, for the run that saved it: measured apart from the one it opens on, whose own late
+    // measurement is kept and its picture isn't.
+    const [last] = await s.t.owner`select revision from app.dashboard_draft where dashboard_id = ${id}`;
+    const five = last?.revision as string;
+    await keep(five, 390);
+    const screen = (...press: string[]) => s.tenant((tx) => askForLook(tx, maya(), id, { id: run, attempt: 1 }, press));
+    const keepScreen = (press: string[], width = 1280) =>
+      s.tenant((tx) =>
+        saveRenderCheck(tx, maya(), id, {
+          revision: five,
+          width,
+          findings: [{ kind: "overlap", message: "Crowded." }],
+          picture: jpeg,
+          press,
+        }),
+      );
+    expect(await keepScreen(["Customers"])).toBe(false);
+    expect(await screen("Customers")).toBe(true);
+    expect(await kept()).toBe(false);
+    await keep(five, 1280);
+    expect(await kept()).toBe(false);
+    expect(await keepScreen(["Team"])).toBe(false);
+    expect(await keepScreen(["Customers"])).toBe(true);
+    const seen = await check();
+    expect(seen?.look).toMatchObject({ run, widths: [1280], press: ["Customers"] });
+    expect(seen?.look?.checks?.["1280"]?.findings).toEqual([{ kind: "overlap", message: "Crowded." }]);
+    expect(seen?.widths["1280"]?.findings).toEqual([]);
+    expect((await take()).map((p) => p.width)).toEqual([1280]);
+    // The next screen starts afresh.
+    expect(await screen("Team")).toBe(true);
+    expect((await check())?.look).toEqual({ run, widths: [], press: ["Team"] });
   });
 });
 
@@ -1251,14 +1485,14 @@ describe("a dashboard's own datasets (reading anything)", () => {
     const counts = byCountry?.status === "ok" ? (byCountry.result.columns[1]?.values as number[]) : [];
     expect(counts.reduce((a, b) => a + b, 0)).toBe(await accountsBetween("1900-01-01", "2100-01-01"));
 
-    // A bar opens its rows: its group first, then every column the own dataset declares; the bar's country only.
+    // A bar opens its rows: its key first, then every column the own dataset declares; the bar's country only.
     const [rows] = await answered([{ id: "b", drill: "q_by_country", group: { country: "DE" } }]);
     expect(rows?.status === "ok" ? rows.result.columns.map((c) => c.name) : []).toEqual([
-      "country",
       "id",
+      "country",
       "created_at",
     ]);
-    expect(rows?.status === "ok" ? new Set(rows.result.columns[0]?.values) : null).toEqual(new Set(["DE"]));
+    expect(rows?.status === "ok" ? new Set(rows.result.columns[1]?.values) : null).toEqual(new Set(["DE"]));
 
     // Names are personal data (marked so above): the gateway refuses to return them, from an own dataset as anywhere.
     const [column] = await s.t.owner<{ id: string }[]>`

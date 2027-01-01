@@ -93,15 +93,17 @@ export default async function DashboardPage({
         ),
       )
     : {};
-  // The render check (apps as code): the draft its owner or an editor sees is measured at three widths for the
+  // The render check (apps as code): the draft its owner or an editor sees is measured at four widths for the
   // analyst.
   const appDraft = d.canEdit && showDraft && Boolean(d.draft?.revision);
-  // A width measured before its answers came in isn't done: it's measured again.
-  const measured = appDraft
-    ? Object.entries((await withTenant(viewer.ctx, (tx) => dashboards.renderCheckOf(tx, who, d.id)))?.widths ?? {})
-        .filter(([, w]) => !w.unsettled)
-        .map(([width]) => Number(width))
-    : [];
+  const check = appDraft ? await withTenant(viewer.ctx, (tx) => dashboards.renderCheckOf(tx, who, d.id)) : null;
+  // A width measured before its answers came in isn't done: it's measured again. So is each one the analyst has asked
+  // to see as it is now, until it has.
+  const measured =
+    check?.look?.widths ??
+    Object.entries(check?.widths ?? {})
+      .filter(([, w]) => !w.unsettled)
+      .map(([width]) => Number(width));
   const page = {
     ...d,
     owner,
@@ -177,11 +179,12 @@ export default async function DashboardPage({
       {/* Measured only by whoever saved the draft: it runs their code (core saveRenderCheck says why). */}
       {shown && link && appDraft && !otherSaver ? (
         <RenderCheck
-          key={`check:${shown.revision}`}
+          key={`check:${shown.revision}:${check?.look ? JSON.stringify([check.look.run, check.look.press]) : ""}`}
           dashboard={page}
           draw={{ revision: shown.revision, definition: shown.definition, reads }}
           frameUrl={link}
           measured={measured}
+          {...(check?.look?.press ? { press: check.look.press } : {})}
         />
       ) : null}
     </>

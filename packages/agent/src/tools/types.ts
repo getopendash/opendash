@@ -86,6 +86,11 @@ export interface ToolResult {
   queryRunId?: string;
   /** What the run's steps show, never shown to the model. */
   summary?: Record<string, unknown>;
+  /**
+   * Pictures the model looks at after this result (its App as it looks, app_check), each with what it is in words. Sent
+   * in this attempt only, never recorded: they show the person's data.
+   */
+  pictures?: { of: string; mediaType: "image/jpeg"; data: string }[];
 }
 
 /**

@@ -9,7 +9,7 @@
 import type { OpenSpeed } from "../protocol";
 
 export interface ProbeFinding {
-  kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "speed";
+  kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "use" | "speed";
   message: string;
 }
 
@@ -47,11 +47,118 @@ function describe(el: Element): string {
   return `<${el.tagName.toLowerCase()}${cls ? ` class="${cls}"` : ""}>${text ? ` “${text}${text.length >= 40 ? "…" : ""}”` : ""}`;
 }
 
+/** Put where it is on purpose: out of the flow, or the kit's pinned column, which other columns pass under. */
 const positioned = (el: Element) => {
+  if (el.classList.contains("od-pin")) return true;
   const p = getComputedStyle(el).position;
   return p === "absolute" || p === "fixed" || p === "sticky";
 };
 const visible = (r: DOMRect) => r.width > 1 && r.height > 1;
+
+const plain = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+/**
+ * The button or tab that says these words, as someone would find it: the whole of what it says (or its label), or else
+ * the first one that begins with them ("Needs attention 30").
+ */
+export function buttonSaying(root: Element, words: string): HTMLElement | null {
+  const wanted = plain(words);
+  if (!wanted) return null;
+  const all = [
+    ...root.querySelectorAll<HTMLElement>('button, summary, [role="tab"], [role="button"], [role="link"]'),
+  ].filter((el) => visible(el.getBoundingClientRect()) && !(el as HTMLButtonElement).disabled);
+  return (
+    all.find((el) => plain(el.textContent) === wanted || plain(el.getAttribute("aria-label")) === wanted) ??
+    all.find((el) => plain(el.textContent).startsWith(wanted)) ??
+    null
+  );
+}
+
+/** Where an element's words are seen: no further than the box that cuts them off (a long name behind its "…" ends there). */
+const words = (cell: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(cell);
+  const all = range.getBoundingClientRect();
+  let [left, right] = [all.left, all.right];
+  for (let el: Element | null = cell; el; el = el.children.length === 1 ? el.firstElementChild : null) {
+    if (getComputedStyle(el).overflowX === "visible") continue;
+    const box = el.getBoundingClientRect();
+    left = Math.max(left, box.left);
+    right = Math.min(right, box.right);
+  }
+  return new DOMRect(left, all.top, Math.max(0, right - left), all.height);
+};
+const said = (cell: Element) => (cell.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30);
+
+/** Less room than this between two columns' words and they read as one: "$18,890Oct 28, 2026". */
+const COLUMN_GAP = 6;
+/** Words of neighbouring columns with no room between them, once a table: a column to the right beside one to the left. */
+function runTogether(root: Element, at: string): ProbeFinding[] {
+  const out: ProbeFinding[] = [];
+  for (const table of [...root.querySelectorAll('table, [role="table"], [role="grid"]')].slice(0, 12)) {
+    let found: [Element, Element] | null = null;
+    for (const row of [...table.querySelectorAll('tr, [role="row"]')].slice(0, 12)) {
+      const cells = [...row.children].filter((c) => said(c) && !positioned(c));
+      for (let i = 0; i + 1 < cells.length && !found; i += 1) {
+        const [a, b] = [cells[i] as Element, cells[i + 1] as Element];
+        const [l, r] = [words(a), words(b)];
+        if (!visible(l) || !visible(r) || Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top) < 4) continue;
+        if (r.left >= l.left && r.left - l.right < COLUMN_GAP) found = [a, b];
+      }
+      if (found) break;
+    }
+    if (found) {
+      out.push({
+        kind: "overlap",
+        message: `A table's columns run together ${at}: “${said(found[0])}” and “${said(found[1])}” have no room between them. Give every column space on both sides.`,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Words put somewhere on purpose (a scale's labels) that lie on each other: every other positioned thing may cover what
+ * it likes, but two labels of one scale can't be read there.
+ */
+function labelsOver(root: Element, at: string): ProbeFinding[] {
+  const out: ProbeFinding[] = [];
+  const scales = new Set<Element>();
+  for (const el of [...root.querySelectorAll<HTMLElement>("*")].slice(0, 4000))
+    if (
+      el.parentElement &&
+      !el.children.length &&
+      (el.textContent ?? "").trim() &&
+      getComputedStyle(el).position === "absolute"
+    )
+      scales.add(el.parentElement);
+  for (const scale of scales) {
+    const labels = [...scale.children]
+      .filter((c) => !c.children.length && said(c) && getComputedStyle(c).position === "absolute")
+      .slice(0, 80)
+      .map((c) => ({ text: said(c).slice(0, 30), r: words(c) }))
+      .filter((l) => visible(l.r));
+    let over: [string, string] | null = null;
+    for (const [i, a] of labels.entries()) {
+      const b = labels
+        .slice(i + 1)
+        .find(
+          (b) =>
+            Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 1 &&
+            Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 3,
+        );
+      if (!b) continue;
+      over = [a.text, b.text];
+      break;
+    }
+    if (!over) continue;
+    out.push({
+      kind: "overlap",
+      message: `The labels “${over[0]}” and “${over[1]}” lie on each other ${at}: leave some out when there's no room for them.`,
+    });
+    if (out.length >= 2) break;
+  }
+  return out;
+}
 
 /**
  * What's wrong on this page at its width. `states` is each query's last state (from the App's readiness), so an empty
@@ -85,14 +192,17 @@ export function probe(
   // Overlaps: neighbours in the same parent whose boxes cross (laid out, not positioned on purpose).
   const seen = new Set<string>();
   for (const parent of [root, ...elements]) {
-    const kids = [...parent.children].filter((k) => !positioned(k));
+    // A drawing's shapes lie on each other on purpose (a label in its bar): only its words may not cross.
+    const drawing = parent instanceof SVGElement;
+    const kids = [...parent.children].filter((k) => !positioned(k) && (!drawing || k instanceof SVGTextElement));
     if (kids.length < 2 || kids.length > 60) continue;
-    const boxes = kids.map((k) => ({ k, r: k.getBoundingClientRect() })).filter((b) => visible(b.r));
+    // Words that wrap have a box on each line: the one round them all covers whatever stands beside them.
+    const boxes = kids.flatMap((k) => [...k.getClientRects()].map((r) => ({ k, r }))).filter((b) => visible(b.r));
     for (let i = 0; i < boxes.length; i += 1) {
       for (let j = i + 1; j < boxes.length; j += 1) {
         const a = boxes[i];
         const b = boxes[j];
-        if (!a || !b) continue;
+        if (!a || !b || a.k === b.k) continue;
         const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
         const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
         if (w > 4 && h > 4) {
@@ -107,6 +217,28 @@ export function probe(
       }
     }
     if (out.filter((f) => f.kind === "overlap").length >= 5) break;
+  }
+
+  out.push(...runTogether(root, at), ...labelsOver(root, at));
+
+  // A table's words cut short: "Export to CSV…" on most rows says nothing. By column, once each.
+  const cut = new Map<string, { cut: number; rows: number }>();
+  for (const cell of root.querySelectorAll<HTMLElement>("[data-od-cell][data-od-col]")) {
+    const box = cell.getBoundingClientRect();
+    if (!box.width || !(cell.textContent ?? "").trim()) continue;
+    const name = cell.dataset.odCol as string;
+    const had = cut.get(name) ?? { cut: 0, rows: 0 };
+    had.rows += 1;
+    // Its last word gone still reads; a fifth of it gone doesn't.
+    if (cell.scrollWidth > cell.clientWidth * 1.2) had.cut += 1;
+    cut.set(name, had);
+  }
+  for (const [name, c] of cut) {
+    if (c.cut < 3 || c.cut * 2 < c.rows) continue;
+    out.push({
+      kind: "clipped",
+      message: `The table's "${name}" is cut short ${at} on ${c.cut} of the ${c.rows} rows shown: show fewer columns, or put those words on a line of their own.`,
+    });
   }
 
   // Cut off: a box that hides overflow and has more than it shows, without saying so with an ellipsis or a scroll.

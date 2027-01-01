@@ -38,7 +38,8 @@
     "demo:seed": "pnpm --filter @opendash/evals demo:seed",
     "ask": "pnpm --silent --filter @opendash/worker ask",
     "golden": "pnpm --silent --filter @opendash/worker golden --set golden",
-    "evals": "pnpm --silent --filter @opendash/worker golden"
+    "evals": "pnpm --silent --filter @opendash/worker golden",
+    "evals:apps": "pnpm --filter @opendash/web exec playwright test -c evals/apps/playwright.config.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

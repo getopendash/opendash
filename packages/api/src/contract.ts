@@ -605,8 +605,8 @@ const Cell = z.union([z.string().max(200), z.number()]);
 const Condition = z.union([
   z.tuple([
     z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
-    z.enum(["in", "contains", ">=", "<=", "<"]),
-    z.union([Cell, z.array(Cell).max(50)]),
+    z.enum(["=", "in", "contains", ">=", "<=", "<"]),
+    z.union([Cell, z.boolean(), z.array(Cell).max(50)]),
   ]),
   z.tuple([z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/), z.literal("is null")]),
 ]);
@@ -653,6 +653,14 @@ const DashboardRequest = z.union([
     drill: z.string().regex(/^q_[a-z0-9_]{1,40}$/),
     group: z.record(z.string().max(80), z.union([z.string().max(200), z.number(), z.null()])).optional(),
     page: z.int().min(0).max(10_000).optional(),
+    /** Which of the query's measures was pressed, how its rows are listed, or what they come to. */
+    measure: z
+      .string()
+      .regex(/^[a-z_][a-z0-9_]{0,62}$/)
+      .optional(),
+    sort: z.string().max(64).optional(),
+    search: z.string().max(100).optional(),
+    total: z.literal(true).optional(),
     /** A service's number: the read it was made from. */
     pin: z.uuid().optional(),
   }),
@@ -727,6 +735,8 @@ const dashboardsWork = authed
       work: z.array(z.custom<dashboards.RecordWork>()),
       people: z.array(z.object({ id: z.string(), name: z.string() })),
       canWork: z.boolean(),
+      /** The person asking, when they may work: an App gives them a record on "I'll take it". */
+      me: Id.nullable(),
       history: z.array(z.custom<dashboards.WorkEvent>()).optional(),
     }),
   );
@@ -795,6 +805,10 @@ const dashboardsRenderCheck = authed
       width: z.number().int().min(200).max(4000),
       findings: z.array(z.unknown()).max(40),
       unsettled: z.boolean().optional(),
+      /** The buttons pressed to reach the screen measured, when the analyst asked for one the App doesn't open on. */
+      press: z.array(z.string().max(80)).max(3).optional(),
+      /** The page as it looks there (a JPEG, in base64; MAX_PICTURE): shown to the analyst building it, then gone. */
+      picture: z.string().max(600_000).optional(),
     }),
   )
   .output(z.object({ kept: z.boolean() }));

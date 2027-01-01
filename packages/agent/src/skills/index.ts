@@ -5,9 +5,13 @@
  * so a run's record says which it followed. A skill earns a file of its own when more than one agent can use it; an
  * agent's own method stays in its prompt.
  */
-import { appDesign } from "./app-design";
 import { buildAnApp } from "./build-an-app";
+import { analyze } from "./claude/analyze";
+import { exploreData } from "./claude/explore-data";
+import { frontendDesign } from "./claude/frontend-design";
+import { validateData } from "./claude/validate-data";
 import { investigateAChange } from "./investigate-a-change";
+import { pageCraft } from "./page-craft";
 import { reactAppCraft } from "./react-app-craft";
 
 export interface BuiltinSkill {
@@ -29,11 +33,19 @@ export const BUILTIN_SKILLS: BuiltinSkill[] = [investigateAChange];
 
 /**
  * OpenDash's reference skills: readable in the folder like the others, but not in the skills list every question gets
- * (it stays as it was). Another skill names them where they're needed: build-an-app points at the two after it. It's
+ * (it stays as it was). Another skill names them where they're needed: build-an-app points at the ones after it. It's
  * here itself for its own references (services.md), which it names by path: a skill given in the prompt is still a
  * folder, or a path it points at reads nothing.
  */
-export const REFERENCE_SKILLS: BuiltinSkill[] = [buildAnApp, appDesign, reactAppCraft];
+export const REFERENCE_SKILLS: BuiltinSkill[] = [
+  buildAnApp,
+  pageCraft,
+  reactAppCraft,
+  analyze,
+  exploreData,
+  validateData,
+  frontendDesign,
+];
 
 /** Where the knowledge folder serves OpenDash's own skills; a team skill can't be named this. */
 export const BUILTIN_FOLDER = "/skills/opendash";
@@ -47,4 +59,4 @@ export const builtinId = (s: Pick<BuiltinSkill, "name">) => `opendash/${s.name}`
 export const skillFile = (s: BuiltinSkill) =>
   `---\nname: ${s.name}\ndescription: ${s.description}\nversion: ${s.version}\n---\n\n${s.body}`;
 
-export { appDesign, investigateAChange, reactAppCraft };
+export { investigateAChange, reactAppCraft };

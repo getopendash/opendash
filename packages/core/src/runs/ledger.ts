@@ -16,6 +16,7 @@ import type { AnswerSegment, AnswerSegments, CheckedCrossCheck, ResolvedFigure }
 import { BUDGETS } from "../budgets";
 import { type Attachment, checkAttachments, skillCommand } from "../context/attachments";
 import type { ContextUse } from "../context/items";
+import { forgetPictures } from "../dashboards/pictures";
 import { enqueue, enqueueOnce } from "../jobs/boss";
 import { type AgentRunJob, agentInteractiveQueue, type SlackReplyJob, slackReplyQueue } from "../jobs/queues";
 import type { McpCardOutcome } from "../mcp/cards";
@@ -481,6 +482,7 @@ export async function claimRun(
         });
         // Drafters an earlier attempt started end with it: nothing would run them for an ended lead.
         await endChildren(tx, { orgId: job.orgId, id: job.runId });
+        await forgetPictures(tx, job.orgId, job.runId);
         await passOnFollowUps(tx, deps.boss, { orgId: job.orgId, id: job.runId });
         return null;
       }
@@ -543,6 +545,8 @@ export async function runSpent(
   modelCalls: number;
   /** Whether it was already nudged to finish (a nudge, not a report, is in its transcript): only a few steps are left. */
   nudged: boolean;
+  /** The tools that ran. */
+  ran: string[];
 }> {
   return deps.withTenant(run.orgId, async (tx) => {
     const [row] = await tx.execute<{
@@ -553,6 +557,7 @@ export async function runSpent(
       deltas: number;
       model_calls: number;
       nudged: boolean;
+      ran: string[];
     }>(sql`
       -- Its children's spend is its own too: a parent's dollars cover what it started.
       select coalesce((r.usage->>'costUsd')::float8, 0) + coalesce((select sum((k.usage->>'costUsd')::float8)
@@ -562,6 +567,8 @@ export async function runSpent(
           where n.org_id = r.org_id and n.run_id = r.id and n.role = 'system_note' and n.kind <> 'report') as nudged,
         (select count(*)::int from app.tool_call c
           where c.org_id = r.org_id and c.run_id = r.id and c.status in ('succeeded', 'failed')) as tool_calls,
+        array(select distinct c.tool from app.tool_call c
+          where c.org_id = r.org_id and c.run_id = r.id and c.status = 'succeeded') as ran,
         (select count(*)::int from app.run_event e
           where e.org_id = r.org_id and e.run_id = r.id and e.type = 'delta') as deltas,
         (count(q.id) filter (where q.mode = 'execute' and c.tool in ('sql_query', 'metric_query')))::int as queries,
@@ -589,6 +596,7 @@ export async function runSpent(
       failedAttempts: attempts.filter((a) => a.reason !== "shutdown").length,
       modelCalls: row?.model_calls ?? 0,
       nudged: row?.nudged ?? false,
+      ran: row?.ran ?? [],
     };
   });
 }
@@ -644,6 +652,8 @@ export interface ModelUsage {
    * (a fold rewrote earlier messages, or the cache expired while idle); "unexplained" is the one to look into.
    */
   cacheMiss?: { lostTokens: number; cause: "folded" | "idle" | "unexplained" };
+  /** The call was cut before the provider said what it used: these are our estimate. */
+  estimated?: boolean;
 }
 
 /**
@@ -695,7 +705,8 @@ export async function commitAssistantMessage(
         'modelCalls', coalesce((usage->>'modelCalls')::int, 0) + 1,
         'keySource', ${call.keySource}::text,
         'costUsd', round(coalesce((usage->>'costUsd')::numeric, 0) + ${cost ?? 0}::numeric, 6),
-        'unpricedCalls', coalesce((usage->>'unpricedCalls')::int, 0) + ${cost === null ? 1 : 0})
+        'unpricedCalls', coalesce((usage->>'unpricedCalls')::int, 0) + ${cost === null ? 1 : 0},
+        'estimatedCalls', coalesce((usage->>'estimatedCalls')::int, 0) + ${u.estimated ? 1 : 0})
       where org_id = ${run.orgId} and id = ${run.id}`);
     await tx.execute(sql`
       insert into app.usage_event (id, org_id, kind, qty, unit, model, provider, key_source, cost_usd, source_type,
@@ -960,7 +971,7 @@ export async function recordDelta(deps: LedgerDeps, run: RunRef, data: Record<st
 
 /**
  * A note from OpenDash to the model, kept in the transcript so every attempt sees it: a nudge to finish, or, with
- * `kind: "report"`, a report that's never read as one (work picked up when the run resumed). With a `key`,
+ * `kind: "report"`, one that's never read as that (work picked up when the run resumed, or to go on). With a `key`,
  * it's written once: a note with the same key in the thread is kept and this one isn't (false).
  */
 export async function appendNote(
@@ -1028,6 +1039,7 @@ export async function recordPrompt(deps: LedgerDeps, run: RunRef, sent: SentProm
     attempt: run.attempt,
     ...Object.fromEntries(texts.map((t) => [t.layer, t.hash])),
     verified: sent.verified,
+    ...(sent.dashboards.length ? { dashboards: sent.dashboards } : {}),
     tools: sent.tools,
     attached: sent.attached,
     memories: sent.memories,
@@ -1180,6 +1192,8 @@ export interface DashboardPlanOutcome {
   purpose: string;
   /** What it reads: datasets, or tables its own SQL reads (absent on older plans). */
   datasets?: string[];
+  /** How it will look, in the analyst's words (absent on older plans). */
+  design?: string;
   /** What its data can't do yet, said before Build it. */
   notes?: string[];
   filters?: { id: string; kind: string; label: string }[];
@@ -1506,6 +1520,7 @@ export async function finalizeRun(
       where org_id = ${run.orgId} and id = ${run.id}`);
     await appendEvent(tx, run, "run_end", { status, outcome: outcome.kind });
     await endChildren(tx, run);
+    await forgetPictures(tx, run.orgId, run.id);
     await passOnFollowUps(tx, deps.boss, run);
     // The verified queries this answer followed guided one more answer: counted here, with the run's end, once.
     const followed =
@@ -1549,6 +1564,7 @@ export async function failRunFromQueue(
       outcome: "no_answer",
     });
     await endChildren(tx, { orgId: job.orgId, id: job.runId });
+    await forgetPictures(tx, job.orgId, job.runId);
     await passOnFollowUps(tx, deps.boss, { orgId: job.orgId, id: job.runId });
     return true;
   });

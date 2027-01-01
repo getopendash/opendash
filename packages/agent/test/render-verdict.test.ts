@@ -9,7 +9,12 @@ describe("the render check's verdict", () => {
   it("is clean only when every width measured settled with nothing found", () => {
     const clean = renderVerdict({
       revision: "r",
-      widths: { "390": { findings: [], at }, "760": { findings: [], at }, "1280": { findings: [], at } },
+      widths: {
+        "390": { findings: [], at },
+        "760": { findings: [], at },
+        "1000": { findings: [], at },
+        "1280": { findings: [], at },
+      },
     });
     expect(clean).toMatchObject({ found: 0, next: "Clean at every width measured." });
     expect(clean).not.toHaveProperty("note");
@@ -21,6 +26,7 @@ describe("the render check's verdict", () => {
       widths: {
         "390": { findings: [], unsettled: true, at },
         "760": { findings: [], at },
+        "1000": { findings: [], at },
         "1280": { findings: [], unsettled: true, at },
       },
     });
@@ -47,11 +53,12 @@ describe("the render check's verdict", () => {
       widths: {
         "390": { findings: [{ kind: "clipped", message: "A heading is cut off." }, rounds, slow], at },
         "760": { findings: [rounds, slow], at },
+        "1000": { findings: [rounds, slow], at },
         "1280": { findings: [rounds, slow], at },
       },
     });
     expect(verdict.speed).toEqual([rounds.message, slow.message]);
-    expect(verdict.widths.map((w) => w.findings)).toEqual([["A heading is cut off."], [], []]);
+    expect(verdict.widths.map((w) => w.findings)).toEqual([["A heading is cut off."], [], [], []]);
     expect(verdict).toMatchObject({ found: 1, next: expect.stringMatching(/^Fix each finding.*Under speed:/) });
   });
 
@@ -62,6 +69,7 @@ describe("the render check's verdict", () => {
       widths: {
         "390": { findings: [rounds], at },
         "760": { findings: [rounds], at },
+        "1000": { findings: [rounds], at },
         "1280": { findings: [rounds], at },
       },
     });

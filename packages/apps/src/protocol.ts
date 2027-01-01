@@ -14,6 +14,8 @@ export interface DatasetGrant {
   columns: string[];
   /** Its text columns may be searched. */
   search?: boolean;
+  /** Its key may be counted and narrowed by, but isn't returned beside rows that don't list it. */
+  hideKey?: boolean;
 }
 
 export interface Grants {
@@ -240,7 +242,12 @@ export const DASHBOARD_TOOLS = {
   query: "dashboard.query",
   summary: "dashboard.summary",
   work: "dashboard.work",
+  /** A press asked for a text to be copied (`{ text }`): the frame has no clipboard, and the page says what it copied. */
+  copy: "dashboard.copy",
 } as const;
+
+/** The longest text an App may have copied. */
+export const MAX_COPY = 20_000;
 
 /** A worked-in list's records (`dashboard.work`): their owner, status, note and follow-up, and who may change them. */
 export interface WorkState {
@@ -255,6 +262,8 @@ export interface WorkState {
   }[];
   people: { id: string; name: string }[];
   canWork: boolean;
+  /** The person looking, as one of `people`: what "I'll take it" gives a record to. */
+  me?: string | null;
   /** Asked with `history`: that record's changes, newest first. */
   history?: { field: "owner" | "status" | "note" | "follow_up"; value: string | null; by: string | null; at: string }[];
 }
@@ -335,10 +344,12 @@ export interface OpenRows {
   drill: string;
   filters: Record<string, string | string[]>;
   group: Record<string, string | number | null>;
-  /** What was pressed, for the panel's title: "MRR, September 2026". */
+  /** What was pressed, for the panel's title: "MRR, Sep 2026". */
   label: string;
-  /** What the rows are when they aren't one per thing counted: "It counts distinct users: one may appear in several rows." */
-  note?: string;
+  /** Which of the query's measures it is, the number itself, and as it's written on the page: "$424,581". */
+  measure?: string;
+  value?: number | string | null;
+  shown?: string;
   /** The record the number is drawn for. */
   record?: string | number;
   /** On a service: the read the number was made from (its rows are read from it). */
@@ -380,7 +391,26 @@ export interface FrameMark {
 export interface Probed {
   revision: string;
   width: number;
-  findings: { kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "speed"; message: string }[];
+  findings: {
+    kind: "overflow" | "overlap" | "clipped" | "empty" | "failed" | "error" | "use" | "speed";
+    message: string;
+  }[];
   /** The answers hadn't all settled when it measured (it waited as long as it could). */
   unsettled?: boolean;
+  /** The page as it looks there, as a JPEG data URL: what the analyst sees of its own App (runtime/picture.ts). */
+  picture?: string;
 }
+
+/** The most buttons pressed, one after the other, to reach the screen that's measured; and the longest words on one. */
+export const MAX_PRESSES = 3;
+export const MAX_PRESS = 80;
+
+/** The widths an App is measured at: a phone, beside the analyst, a smaller window, full width. */
+export const RENDER_WIDTHS = [390, 760, 1000, 1280] as const;
+/** The one it's also tried at: its buttons pressed, its drawings pointed at. */
+export const TRIED_WIDTH = 1280;
+/** The widths whose picture the analyst is shown: the whole page, and a phone's. */
+export const PICTURE_WIDTHS: readonly number[] = [1280, 390];
+/** The longest picture kept, as base64: a page's worth of text at the size it's drawn is about half of it. */
+export const MAX_PICTURE = 600_000;
+export const PICTURE_PREFIX = "data:image/jpeg;base64,";

@@ -201,6 +201,7 @@ export async function setWork(
       : [];
     if (!m?.role) throw new DashboardProblem("invalid", "A record's owner is someone in this workspace.");
   }
+  // Each change is later than the one it follows, however their transactions overlapped: readers keep the last one.
   const set = <T>(v: T | undefined, column: string) =>
     v === undefined ? sql`` : sql`, ${sql.raw(column)} = excluded.${sql.raw(column)}`;
   const [row] = await tx.execute<{
@@ -217,7 +218,7 @@ export async function setWork(
     values (${viewer.orgId}, ${input.dashboardId}, ${grid.connection}, ${dataset}, ${key}, ${input.ownerId ?? null},
       ${input.status ?? null}, ${input.note?.trim() || null}, ${input.followUp ?? null}::date, ${viewer.userId})
     on conflict (org_id, dashboard_id, connection_id, dataset, record_key) do update set updated_by = excluded.updated_by,
-      updated_at = now()${set(input.ownerId, "owner_id")}${set(input.status, "status")}${set(input.note, "note")}${set(
+      updated_at = greatest(clock_timestamp(), app.dashboard_work.updated_at + interval '1 millisecond')${set(input.ownerId, "owner_id")}${set(input.status, "status")}${set(input.note, "note")}${set(
         input.followUp,
         "follow_up",
       )}
