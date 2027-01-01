@@ -275,14 +275,15 @@ export function joinCandidates(column: ColumnInfo, relation: RelationInfo, catal
       : names.some((n) => name.endsWith(`_${n}`) || name.startsWith(`${n}_`))
         ? 2
         : 0;
-    const columns = new Set(target.columns.map((c) => c.name));
     const pk = target.primaryKey.length === 1 ? target.primaryKey[0] : undefined;
+    // Not named for it: only when the other table's declared key has this very name (subscriptions.plan_code → plans).
+    // Checked before its columns are read: asked of every column against every table, that's the costly part.
+    if (!named && !(pk === column.name)) continue;
+    const columns = new Set(target.columns.map((c) => c.name));
     // The same name, or spelled the other way (orgId and org_id), else `id`, else its one-column key.
     const spellings = [column.name, snake(column.name), camel(column.name)];
     const key = spellings.find((n) => columns.has(n)) ?? (columns.has("id") ? "id" : pk);
     if (!key) continue;
-    // Not named for it: only when the other table's declared key has this very name (subscriptions.plan_code → plans).
-    if (!named && !(pk === column.name)) continue;
     const sameName = spellings.includes(key);
     scored.push({ candidate: { target, key }, score: named * 10 + (sameName ? 2 : 0) - name.length / 1000 });
   }

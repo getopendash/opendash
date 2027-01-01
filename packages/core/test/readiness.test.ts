@@ -3,7 +3,17 @@
 import { dialectFor } from "@opendash/connectors";
 import { uuidv7 } from "@opendash/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { checkDefinitions, demoPack, installDefinitions, mineHistory, type Readiness, sourceReadiness } from "../src";
+import {
+  catalogTable,
+  catalogTree,
+  checkDefinitions,
+  demoPack,
+  installDefinitions,
+  learningChoice,
+  mineHistory,
+  type Readiness,
+  sourceReadiness,
+} from "../src";
 import { type LearnedSource, learnedSource } from "./helpers/learned-source";
 
 let s: LearnedSource;
@@ -56,6 +66,9 @@ describe("readiness", () => {
       where i.connection_id = ${s.connectionId} and i.kind = 'dataset' and i.slug = 'subscriptions'`;
     expect(subscriptions?.tables).toContain("public.subscriptions");
     const after = await readiness();
+    // The same when the caller has read the source's tables already.
+    const choice = await s.tenant((tx) => learningChoice(tx, s.orgId, s.connectionId));
+    expect(await s.tenant((tx) => sourceReadiness(tx, s.orgId, s.connectionId, choice))).toEqual(after);
     const coverage = part(after, "coverage");
     expect(coverage?.score).toBeGreaterThan(0);
     expect(coverage?.next?.action).toBe("verify_dataset");
@@ -66,6 +79,17 @@ describe("readiness", () => {
       returning id`;
     expect(part(await readiness(), "metrics")?.detail).toBe("12 verified");
     await s.t.owner`update app.context_item set deleted_at = null where id = ${gone?.id ?? ""}`;
+  });
+
+  it("names a table's own datasets on its catalog page, and no other table's", async () => {
+    const tables = (await s.tenant((tx) => catalogTree(tx, s.orgId, s.connectionId))).flatMap((x) => x.tables);
+    const models = async (name: string) => {
+      const id = tables.find((t) => t.name === name)?.id as string;
+      const table = await s.tenant((tx) => catalogTable(tx, s.orgId, s.connectionId, id));
+      return table?.models.map((m) => m.ref);
+    };
+    expect(await models("subscriptions")).toContain("subscriptions");
+    expect(await models("accounts")).not.toContain("subscriptions");
   });
 
   it("ranks tables by the team's own queries when the source has a history", async () => {

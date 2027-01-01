@@ -57,24 +57,27 @@ export default async function SourceOverview({ params }: { params: Promise<{ id:
   if (!data) notFound();
   const { source, run, test } = data;
   const canManage = canManageSources(viewer.role);
-  const { runs, readiness, drafts, picker, choice } = await withTenant(viewer.ctx, async (tx) => ({
-    runs: await listSyncRuns(tx, viewer.ctx.orgId, source.id, 5),
-    // What OpenDash learns of it, chosen by owners and admins.
-    choice: canManage && source.learnedAt ? await learningChoice(tx, viewer.ctx.orgId, source.id) : null,
-    // Only owners and admins see how ready a source is.
-    readiness: canManage && source.learnedAt ? await sourceReadiness(tx, viewer.ctx.orgId, source.id) : null,
-    // Its definitions; owners and admins can draft them from its tables.
-    drafts: source.learnedAt ? await sourceDraftState(tx, viewer.ctx.orgId, source.id) : null,
-    picker:
-      canManage && source.learnedAt
-        ? {
-            candidates: await draftCandidates(tx, viewer.ctx.orgId, source.id),
-            suggested: DRAFT_TABLES_SUGGESTED,
-            max: DRAFT_TABLES_MAX,
-            cost: await draftCost(tx, viewer.ctx.orgId),
-          }
-        : null,
-  }));
+  const { runs, readiness, drafts, picker, choice } = await withTenant(viewer.ctx, async (tx) => {
+    // What OpenDash learns of it, chosen by owners and admins. Read once: its readiness ranks the same tables.
+    const choice = canManage && source.learnedAt ? await learningChoice(tx, viewer.ctx.orgId, source.id) : null;
+    return {
+      choice,
+      runs: await listSyncRuns(tx, viewer.ctx.orgId, source.id, 5),
+      // Only owners and admins see how ready a source is.
+      readiness: choice ? await sourceReadiness(tx, viewer.ctx.orgId, source.id, choice) : null,
+      // Its definitions; owners and admins can draft them from its tables.
+      drafts: source.learnedAt ? await sourceDraftState(tx, viewer.ctx.orgId, source.id) : null,
+      picker:
+        canManage && source.learnedAt
+          ? {
+              candidates: await draftCandidates(tx, viewer.ctx.orgId, source.id),
+              suggested: DRAFT_TABLES_SUGGESTED,
+              max: DRAFT_TABLES_MAX,
+              cost: await draftCost(tx, viewer.ctx.orgId),
+            }
+          : null,
+    };
+  });
   const now = Date.now();
   const learned = source.learnedAt !== null;
   // Why OpenDash can't see the team's queries, from the latest finished sync, for those who can turn it on.

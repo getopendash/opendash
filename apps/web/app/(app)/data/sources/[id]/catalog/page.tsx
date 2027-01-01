@@ -26,15 +26,18 @@ export default async function SourceCatalog({
   const data = await sourcePage(viewer.ctx.orgId, viewer.user.id, id);
   if (!data) notFound();
   if (!data.source.learnedAt) redirect(`/data/sources/${id}`);
-  const schemas = await withTenant(viewer.ctx, (tx) => catalogTree(tx, viewer.ctx.orgId, id));
-  const tableId = wanted ?? schemas.find((s) => s.tables.length)?.tables[0]?.id ?? null;
-  const table = tableId ? await withTenant(viewer.ctx, (tx) => catalogTable(tx, viewer.ctx.orgId, id, tableId)) : null;
   const canManage = canManageSources(viewer.role);
-  // The team's most-run queries of the table. Their SQL is for owners and admins; everyone sees the count.
-  const patterns =
-    table && canManage && table.queries > 0
-      ? await withTenant(viewer.ctx, (tx) => tablePatterns(tx, viewer.ctx.orgId, id, `${table.schema}.${table.name}`))
-      : [];
+  const { schemas, table, patterns } = await withTenant(viewer.ctx, async (tx) => {
+    const schemas = await catalogTree(tx, viewer.ctx.orgId, id);
+    const tableId = wanted ?? schemas.find((s) => s.tables.length)?.tables[0]?.id ?? null;
+    const table = tableId ? await catalogTable(tx, viewer.ctx.orgId, id, tableId) : null;
+    // The team's most-run queries of the table. Their SQL is for owners and admins; everyone sees the count.
+    const patterns =
+      table && canManage && table.queries > 0
+        ? await tablePatterns(tx, viewer.ctx.orgId, id, `${table.schema}.${table.name}`)
+        : [];
+    return { schemas, table, patterns };
+  });
   // MySQL keeps only its recent statements (a buffer of the last 10,000 by default): say so, not "most-run".
   const historyFrom =
     data.source.dialect === "clickhouse"

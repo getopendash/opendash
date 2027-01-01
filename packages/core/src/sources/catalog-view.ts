@@ -142,6 +142,7 @@ export async function catalogTable(
     from app.catalog_object
     where org_id = ${orgId} and parent_id = ${tableId} and kind = 'column' and removed_at is null
     order by id`);
+  // Only the datasets built over this table (`modelsByTable`): a source can have hundreds, each with a long definition.
   const datasets = await tx.execute<{
     id: string;
     ref: string;
@@ -154,6 +155,7 @@ export async function catalogTable(
     from app.context_item i
     join app.context_item_version v on v.org_id = i.org_id and v.item_id = i.id and v.version = i.current_version
     where i.org_id = ${orgId} and i.connection_id = ${connectionId} and i.kind = 'dataset' and i.deleted_at is null
+      and lower(v.derived->'tables'->>0) = lower(${`${t.schema}.${t.name}`})
     order by i.status = 'verified' desc, i.slug`);
   return {
     id: t.id,

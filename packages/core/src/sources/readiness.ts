@@ -12,7 +12,7 @@
  * "Verified" is what the analyst uses: a definition with a released version, at that version.
  */
 import { sql, type TenantTx } from "@opendash/db";
-import { learningChoice } from "./learning";
+import { type LearningChoice, learningChoice } from "./learning";
 
 export const READINESS_TABLES = 10;
 export const READINESS_METRICS = 5;
@@ -48,10 +48,16 @@ const ratio = (have: number, of: number) => (of > 0 ? Math.min(have, of) / of : 
 const against = (have: number, aim: number) =>
   have >= aim ? `${have.toLocaleString("en-US")} verified` : `${have} of ${aim}`;
 
-export async function sourceReadiness(tx: TenantTx, orgId: string, connectionId: string): Promise<Readiness> {
+/** `choice`: the source's tables, when the caller has read them already (ranking a warehouse's takes a while). */
+export async function sourceReadiness(
+  tx: TenantTx,
+  orgId: string,
+  connectionId: string,
+  choice?: LearningChoice | null,
+): Promise<Readiness> {
   // Key tables are the ones the choose screen ranks first: the most used, else the most joined, then the
   // largest; an archive nobody joins never counts as key.
-  const ranked = (await learningChoice(tx, orgId, connectionId))?.tables ?? [];
+  const ranked = (choice === undefined ? await learningChoice(tx, orgId, connectionId) : choice)?.tables ?? [];
   const history = ranked.some((t) => t.queries > 0);
   const key = (history ? ranked.filter((t) => t.queries > 0) : ranked).slice(0, READINESS_TABLES);
   const profiledRows = key.length
