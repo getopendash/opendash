@@ -56,7 +56,7 @@ export {
   SqlDataset,
   withOwnDatasets,
 } from "./definition";
-export { aboutFigure, type Figure, figureLabel, groupWords, measuredOf, rowsMake } from "./figure";
+export { aboutFigure, type Figure, figureLabel, groupsNarrow, groupWords, measuredOf, rowsMake } from "./figure";
 export { sourceMark } from "./marks";
 export {
   isPeriodValue,

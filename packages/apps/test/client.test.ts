@@ -219,6 +219,16 @@ describe("a search that comes back", () => {
 });
 
 describe("a named query's cells", () => {
+  it("adds numbers up to as many decimals as they have", async () => {
+    const { total } = await import("../src/runtime/data");
+    expect(total([100, 170.04, 32.46])).toBe(302.5);
+    expect(total([0.1, 0.2])).toBe(0.3);
+    expect(total([1_000_000_000_000, 0.49])).toBe(1_000_000_000_000.49);
+    expect(total([1.5, -1.495])).toBe(0.005);
+    expect(total([1e-7, 2e-7])).toBe(3e-7);
+    expect(total([])).toBe(0);
+  });
+
   it("carry what opens the rows behind them: the query, the row's groups, the filters asked with, a service's read", async () => {
     const { fromWire, openingCells } = await import("../src/runtime/data");
     const result = fromWire({

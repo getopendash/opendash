@@ -63,6 +63,8 @@ export interface QueryRequest {
    * to the page that asked for it. What query_run keeps is the preview either way.
    */
   fullRows?: boolean;
+  /** For a statement OpenDash compiled, whose parameters it counted itself: more than one someone writes may have. */
+  maxParams?: number;
   toolCallId?: string | null;
   signal?: AbortSignal;
   /** Hears how long the query waited for one of its source's places (its limit on queries at once), in milliseconds. */
@@ -246,8 +248,9 @@ export function paramProblem(
   used: (number | string)[],
   style: Dialect["paramStyle"] = "positional",
   placeholder: "$" | "?" = "$",
+  most = MAX_PARAMS,
 ): string | null {
-  if (params.length > MAX_PARAMS) return `At most ${MAX_PARAMS} parameters per query.`;
+  if (params.length > most) return `At most ${most} parameters per query.`;
   const position = (n: number) => (placeholder === "$" ? `$${n}` : `the ${ordinal(n)} ?`);
   const names = new Set<string>();
   for (const [i, p] of params.entries()) {
@@ -770,6 +773,7 @@ async function execute(deps: GatewayDeps, req: QueryRequest): Promise<QueryOutco
       check.info.params,
       loaded.dialect.paramStyle,
       loaded.dialect.id === "mysql" ? "?" : "$",
+      req.maxParams,
     );
     if (badParams) return await fail({ kind: "refused", message: badParams });
     // Functions the database defines run outside every check here, called or not (an operator, a cast, a column's

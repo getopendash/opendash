@@ -16,7 +16,8 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
-import { groupsOf } from "../dashboard/contracts";
+import { groupsOf, isAdditive } from "../dashboard/contracts";
+import { rowsOf as groupRows } from "../dashboard/groups";
 import { unpressed } from "./bridge";
 import {
   AppFilter,
@@ -31,6 +32,7 @@ import {
   useStore,
   useWork,
 } from "./dashboard";
+import { addedUp, type Cell } from "./data";
 import { saveAndSay, sayUnanswered } from "./finish/saved";
 import { chartOn } from "./kit";
 import type { Shown } from "./opens";
@@ -49,12 +51,14 @@ type NamedResult = ReturnType<typeof useQuery>;
 type Work = Omit<ReturnType<typeof useWork>, "set" | "fresh"> & {
   set(key: string | number, change: Parameters<ReturnType<typeof useWork>["set"]>[1], name?: string): Promise<boolean>;
 };
+/** A row of an answer, or its place; a list of them is their total. */
+type RowOf = number | object | readonly (number | object)[];
 /** An answer as a page's script gets it. */
 export type Answer = NamedResult & {
-  /** A figure of the answer as markup: pressing it opens the rows behind it. */
-  show(row: number | object, column: string, as?: Format): Markup;
+  /** A figure of the answer as markup: pressing it opens the rows behind it. Of several rows, their total. */
+  show(row: RowOf, column: string, as?: Format): Markup;
   /** The same for anything the page draws itself: what goes into the tag of a bar, a dot, a cell. */
-  opens(row: number | object, column: string, as?: Format): Mark;
+  opens(row: RowOf, column: string, as?: Format): Mark;
   /** The team's work on its records, when the query declares it. */
   work?: Work;
 };
@@ -94,6 +98,10 @@ interface Watching {
   ask: Ask;
   tell(answer: Answer): void;
   answer: Answer | null;
+  /** Its answer's rows in the order they came, whatever the page does with its own list of them. */
+  rows: Record<string, unknown>[];
+  /** Columns of a record it asked to open: a record's own value has no rows behind it. */
+  records: Set<string>;
 }
 interface Placed {
   id: number;
@@ -134,7 +142,9 @@ const numbersIn = (v: unknown, out: number[] = []): number[] => {
   else if (Array.isArray(v)) for (const x of v) numbersIn(x, out);
   else if (v && typeof v === "object") {
     const { data, value } = v as { data?: unknown; value?: unknown };
-    numbersIn(data ?? value, out);
+    // A series' own list, however short: three bars aren't one point.
+    if (Array.isArray(data)) for (const x of data) numbersIn(x, out);
+    else numbersIn(data ?? value, out);
   }
   return out;
 };
@@ -148,7 +158,7 @@ const opendash = {
     if (!Object.hasOwn(open().definition.queries, query)) throw new Error(`There's no query ${query} in the manifest.`);
     if (typeof tell !== "function") throw new Error(`opendash.query("${query}", (answer) => { … }) takes a function.`);
     const id = nextId++;
-    watching.set(id, { id, query, ask, tell, answer: null });
+    watching.set(id, { id, query, ask, tell, answer: null, rows: [], records: new Set() });
     changed();
     return {
       /** Asks again with something else: another page, a search, a record. */
@@ -258,7 +268,9 @@ function Watch({ w }: { w: Watching }): null {
   );
   const declares = Boolean(definition.queries[w.query]?.work);
   const own = definition.datasets?.[definition.queries[w.query]?.source.dataset ?? ""];
-  const groups = groupsOf(definition.queries[w.query] ?? {});
+  const asked = definition.queries[w.query];
+  const groups = groupsOf(asked ?? {});
+  const isTime = (column: string) => result.columns.some((c) => c.name === column && c.kind === "date");
   // The same rows for the same answer: a page told again because someone took one still finds its own.
   const rows = useMemo(
     () => rowsOf(result, own ? new Map(own.columns.map((c) => [c.name, c.type])) : null),
@@ -286,30 +298,76 @@ function Watch({ w }: { w: Watching }): null {
     const { fresh: _, ...told } = work;
     // The page's own array, which it may sort: a place in it is looked up by the row that's there.
     const given = rows.slice();
+    const wrong = (why: string) => report("app", "error", `${w.query}: ${why}`);
     const place = (row: number | object) =>
-      placeOf(typeof row === "number" ? (given[row] ?? row) : row, rows, places, groups, (why) =>
-        report("app", "error", `${w.query}: ${why}`),
+      placeOf(typeof row === "number" ? (given[row] ?? row) : row, rows, places, groups, wrong);
+    w.rows = rows;
+    w.records = new Set();
+    // All the groups there are: what nothing but the query's own conditions narrows.
+    const complete = !result.truncated && rows.length === result.total && (!asked?.limit || rows.length < asked.limit);
+    /** What a figure is of: its rows' places in the answer and what it comes to. Null when it can't be drawn from them. */
+    const figureOf = (row: RowOf, column: string): { at: number[]; cells: Cell[]; every: boolean } | null => {
+      // A record's own column: nothing is behind it, and the check says so.
+      if (!asked?.measures && result.columns.some((c) => c.name === column && c.kind === "number"))
+        w.records.add(column);
+      const several = Array.isArray(row);
+      const at = [...new Set(several ? row.map(place) : [place(row as number | object)])].sort((a, b) => a - b);
+      const cells = at.map((i) => result.cell(i, column));
+      if (!several) return { at, cells, every: false };
+      // One that isn't a row of the answer has been said.
+      if (at.includes(-1) && !row.includes(-1)) return null;
+      const every = complete && at.length === rows.length;
+      const gone = at.find((i) => !Object.hasOwn(rows, i));
+      const why =
+        gone !== undefined
+          ? `it has ${rows.length} rows, so there's no row ${gone} to add up.`
+          : !isAdditive(asked ?? {}, column)
+            ? `${column} can't be added up over rows: only a count or a sum of a query of measures can.`
+            : null;
+      if (why) wrong(why);
+      return why ? null : { at, cells, every };
+    };
+    const amountOf = (of: { cells: Cell[] } | null, several: boolean) =>
+      !of ? null : several ? addedUp(of.cells) : of.cells[0]?.value;
+    /** What pressing it opens: nothing for a row that isn't there, or for more separate groups than can be asked for. */
+    const behind = (of: ReturnType<typeof figureOf>, column: string) => {
+      if (!of?.at.every((i) => Object.hasOwn(rows, i))) return undefined;
+      const open = opens(of.cells, undefined, of.every);
+      if (!open || of.every || of.at.length < 2 || separate(of.cells)) return open;
+      wrong(
+        `a total of ${of.at.length} separate groups can't open its rows: ask for ${column} with a query of its own.`,
       );
+      return undefined;
+    };
+    const separate = (cells: Cell[]) =>
+      asked !== undefined &&
+      groupRows(
+        asked,
+        cells.map((c) => c.source.open?.group ?? {}),
+        isTime,
+      ) !== null;
+    const idOf = (of: { at: number[]; every: boolean }, column: string, as: string) =>
+      `${mark}:${of.every ? "*" : of.at.join("+")}:${column}:${as}`;
     const answer: Answer = {
       ...result,
       rows: given,
+      // A copy, as its rows are: what a page does to one changes no figure.
+      col: (name) => Array.from(result.col(name)),
       show: (row, column, as = "number") => {
-        const at = place(row);
-        const cell = result.cell(at, column);
-        const text = escaped(format(cell.value, as));
+        const of = figureOf(row, column);
+        const text = escaped(format(amountOf(of, Array.isArray(row)), as));
         return new Markup(
-          at >= 0 && opens(cell)
-            ? `<span class="od-value" data-od-value="" data-od-figure="${mark}:${at}:${escaped(column)}:${as}" role="button" tabindex="0" title="Open the rows behind this number">${text}</span>`
+          of && behind(of, column)
+            ? `<span class="od-value" data-od-value="" data-od-figure="${escaped(idOf(of, column, as))}" role="button" tabindex="0" title="Open the rows behind this number">${text}</span>`
             : `<span class="od-value" data-od-value="">${text}</span>`,
         );
       },
       opens: (row, column, as = "number") => {
-        const at = place(row);
-        const cell = result.cell(at, column);
-        const figure = at >= 0 ? opens(cell) : undefined;
-        if (!figure) return new Mark("", null);
-        const id = `${mark}:${at}:${column}:${as}`;
-        const words = `${figure.label}: ${format(cell.value, as)}. Open its rows`;
+        const of = figureOf(row, column);
+        const figure = behind(of, column);
+        if (!of || !figure) return new Mark("", null);
+        const id = idOf(of, column, as);
+        const words = `${figure.label}: ${format(amountOf(of, Array.isArray(row)), as)}. Open its rows`;
         return new Mark(
           `data-od-figure="${escaped(id)}" role="button" tabindex="0" aria-label="${escaped(words)}"`,
           id,
@@ -326,7 +384,15 @@ function Watch({ w }: { w: Watching }): null {
         : {}),
     };
     w.answer = answer;
-    figures.set(mark, (row, column, as) => opens(result.cell(row, column), as) ?? null);
+    figures.set(
+      mark,
+      (at, column, as) =>
+        opens(
+          (at === "*" ? [...rows.keys()] : at.split("+").map(Number)).map((i) => result.cell(i, column)),
+          as,
+          at === "*",
+        ) ?? null,
+    );
     for (const old of figures.keys())
       if (old.startsWith(`${w.id}.`) && Number(old.split(".")[1]) < turn.current - KEPT) figures.delete(old);
     try {
@@ -349,11 +415,14 @@ function Watch({ w }: { w: Watching }): null {
 }
 /** Answers of one query whose marks still open: a page rarely keeps more than the last. */
 const KEPT = 8;
-/** What a figure of each answer opens, by its query's watcher and turn: none for a place or a column that opens nothing. */
-const figures = new Map<string, (row: number, column: string, as?: Format) => { label: string; go(): void } | null>();
+/**
+ * What a figure of each answer opens, by its query's watcher and turn: of one row's place, of several (`3+4+7`) or of
+ * them all (`*`). None for a place or a column that opens nothing.
+ */
+const figures = new Map<string, (at: string, column: string, as?: Format) => { label: string; go(): void } | null>();
 const figureAt = (figure: string | null | undefined) => {
-  const [id = "", row, column = "", as] = (figure ?? "").split(":");
-  return figures.get(id)?.(Number(row), column, as as Format | undefined) ?? null;
+  const [id = "", rows = "", column = "", as] = (figure ?? "").split(":");
+  return figures.get(id)?.(rows, column, as as Format | undefined) ?? null;
 };
 const pressFigure = (figure: string | null | undefined): boolean => {
   const at = figureAt(figure);
@@ -474,14 +543,29 @@ export function shownNow(): Shown | null {
   if (!store) return null;
   const queries = store.definition.queries;
   const answers = [...watching.values()].flatMap((w) => {
-    const measures = Object.keys(queries[w.query]?.measures ?? {});
-    return measures.length && w.answer?.status === "ok" ? [{ query: w.query, rows: w.answer.rows, measures }] : [];
+    const q = queries[w.query];
+    const measures = Object.keys(q?.measures ?? {});
+    return q && measures.length && w.answer?.status === "ok"
+      ? [
+          {
+            query: w.query,
+            rows: w.rows,
+            measures,
+            adds: measures.filter((m) => isAdditive(q, m)),
+            by: groupsOf(q),
+          },
+        ]
+      : [];
   });
+  const records = new Map<string, Set<string>>();
+  for (const w of watching.values())
+    for (const column of w.records) records.set(w.query, (records.get(w.query) ?? new Set()).add(column));
   const opened = new Set<string>();
   const opening = (figure: string | null | undefined): boolean => {
     if (!figureAt(figure)) return false;
     const [id, row, measure] = (figure ?? "").split(":");
-    opened.add(`${watching.get(Number.parseInt(id ?? "", 10))?.query}:${row}:${measure}`);
+    const w = watching.get(Number.parseInt(id ?? "", 10));
+    opened.add(`${w?.query}:${row === "*" ? [...(w?.rows.keys() ?? [])].join("+") : row}:${measure}`);
     return true;
   };
   const dead: Element[] = [];
@@ -507,7 +591,7 @@ export function shownNow(): Shown | null {
     });
     if (!opens.length) charts.push({ on, numbers: c.numbers });
   }
-  return { answers, opened, charts, dead };
+  return { answers, records, opened, charts, dead };
 }
 
 /** A free page's bundle calls this as it loads: its markup and styles, and what runs its scripts. */

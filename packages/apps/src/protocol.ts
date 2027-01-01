@@ -94,6 +94,9 @@ export const GRAINS: readonly Grain[] = ["day", "week", "month", "quarter", "yea
 export type Aggregate = "count" | "sum" | "avg" | "min" | "max" | "count_distinct";
 export const AGGREGATES: readonly Aggregate[] = ["count", "sum", "avg", "min", "max", "count_distinct"];
 
+/** What holds of a row: a condition, all of several, or any of several. */
+export type Condition = [string, Op, unknown?] | { all: Condition[] } | { any: Condition[] };
+
 /**
  * A request for data: rows (`select`, paged) or an aggregate (`measures`, grouped `by` columns, a date column at a
  * grain as `created_at:month`). Never SQL.
@@ -104,6 +107,8 @@ export interface QuerySpec {
   measures?: Record<string, [Aggregate, string?] | ["measure", string] | ["metric", string]>;
   by?: string[];
   where?: [string, Op, unknown?][];
+  /** The rows of some groups only: the ones an App's total was added up from. */
+  among?: Condition;
   /** Segments of the dataset narrowing the rows (a metric's, carried to the rows behind its number). */
   segments?: string[];
   search?: string;
@@ -114,6 +119,8 @@ export interface QuerySpec {
   limit?: number;
 }
 
+/** The groups a total opens the rows of, at most. */
+export const GROUPS_CAP = 400;
 /** The most rows one request returns, whatever it asks for. */
 export const ROW_CAP = 1_000;
 /** A table's page, at most. */
@@ -344,6 +351,10 @@ export interface OpenRows {
   drill: string;
   filters: Record<string, string | string[]>;
   group: Record<string, string | number | null>;
+  /** A total the App added up from several groups: each of them, in place of `group`. */
+  groups?: Record<string, string | number | null>[];
+  /** The total of everything its query counts: no group narrows it. */
+  every?: true;
   /** What was pressed, for the panel's title: "MRR, Sep 2026". */
   label: string;
   /** Which of the query's measures it is, the number itself, and as it's written on the page: "$424,581". */

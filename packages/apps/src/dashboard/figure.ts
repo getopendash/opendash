@@ -2,18 +2,21 @@
 // Worked out from the definition, so the App, the list beside it and a question about it all say the same.
 import { grainOf } from "./contracts";
 import type { Definition, NamedQuery } from "./definition";
+import { type Group, type GroupValue, spread, stretches } from "./groups";
 import type { PeriodPreset } from "./periods";
 import { dateLabel, groupLabel, human, named, PERIOD_LABELS } from "./words";
 
 export { human };
-
-type Group = Record<string, string | number | null>;
 
 /** A pressed number: its query, which of its measures, its group, and the filters it was asked with. */
 export interface Figure {
   drill: string;
   filters: Record<string, string | string[]>;
   group: Group;
+  /** A total the App added up: the groups it's made of, in place of `group`. */
+  groups?: Group[];
+  /** The total of everything its query counts. */
+  every?: boolean;
   measure?: string;
   /** The number, and as the App wrote it: "$424,581". */
   value?: number | string | null;
@@ -33,16 +36,56 @@ export function groupWords(q: NamedQuery, output: string, value: string | number
   return grain && value !== null ? dateLabel(String(value), grain).full : groupLabel(value);
 }
 
-/** What a number is called: "Paid, Sep 2026, Growth". A group that's only a number says of what: "Payments, hour 12". */
-export const figureLabel = (q: NamedQuery, group: Group, measure: string | undefined): string =>
-  [
-    ...(measure ? [human(measure)] : []),
-    ...Object.entries(group).map(([k, v]) => {
-      const words = groupWords(q, k, v);
-      const number = typeof v === "number" || !/\p{L}/u.test(words);
-      return number && !grainOf(q, k) ? `${named(k)} ${words}` : words;
-    }),
-  ].join(", ");
+const column = (q: NamedQuery, output: string) =>
+  grainOf(q, output) ? output.slice(0, output.lastIndexOf("_")) : output;
+/** Past this many, values are counted and not listed. */
+const LISTED = 3;
+const either = (words: string[]) =>
+  words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
+
+/** Several values of one column: "Oct 2025 to Sep 2026", "open or pending", "7 values of country". */
+function valuesWords(q: NamedQuery, output: string, values: GroupValue[], listed: number): string {
+  const grain = grainOf(q, output);
+  const some = values.filter((v) => v !== null);
+  const word = (v: GroupValue) => groupWords(q, output, v);
+  const words = grain
+    ? stretches(some, grain).map(({ first, last }) =>
+        [...new Set([first, last].map((d) => word(d.toISOString())))].join(" to "),
+      )
+    : some.map(word);
+  const none = values.includes(null) ? [word(null)] : [];
+  if (words.length + none.length <= listed) return either([...words, ...none]);
+  return either([grain ? `${some.length} ${grain}s` : `${some.length} values of ${named(output)}`, ...none]);
+}
+
+/**
+ * What a number is called: "Paid, Sep 2026, Growth"; a total added up, by what its groups are: "Net, open, Oct 2025 to
+ * Sep 2026". A group that's only a number says of what: "Payments, hour 12".
+ */
+export function figureLabel(q: NamedQuery, group: Group | Group[], measure: string | undefined): string {
+  const groups = Array.isArray(group) ? group : [group];
+  const { values, whole } = spread(q, groups);
+  const parts = [...values].flatMap(([k, v]) => {
+    if (!whole && v.length > 1) return [];
+    const words = valuesWords(q, k, v, LISTED);
+    const number = typeof v[0] === "number" || !/\p{L}/u.test(words);
+    return [number && !grainOf(q, k) ? `${named(k)} ${words}` : words];
+  });
+  return [...(measure ? [human(measure)] : []), ...parts, ...(whole ? [] : [`${groups.length} groups`])].join(", ");
+}
+
+/** What narrows a number's rows to its groups, a line each: "Status: open or pending". `listed`: counted past this many. */
+export function groupsNarrow(q: NamedQuery, groups: Group[], listed = LISTED): string[] {
+  const { values, whole } = spread(q, groups);
+  const lines = [...values].flatMap(([k, v]) =>
+    whole || v.length === 1 ? [`${human(column(q, k))}: ${valuesWords(q, k, v, listed)}`] : [],
+  );
+  if (whole) return lines;
+  const differ = [...values].filter(([, v]) => v.length > 1).map(([k]) => k);
+  const each = groups.map((g) => differ.map((k) => groupWords(q, k, g[k] ?? null)).join(" and "));
+  const names = differ.map((k) => human(column(q, k))).join(" and ");
+  return [...lines, `${names}: ${each.length <= listed ? either(each) : `${each.length} groups, added up`}`];
+}
 
 const DAY = /^\d{4}-\d{2}-\d{2}(T|$)/;
 const said = (v: unknown): string =>
@@ -91,10 +134,7 @@ export function aboutFigure(d: Definition, f: Figure, listed = true): { counted:
       : def[0] === "count"
         ? "The rows, counted."
         : `${human(def[1] ?? f.measure ?? "")} as your workspace defines it, worked out from these rows.`;
-  const narrowed = Object.entries(f.group).map(([k, v]) => {
-    const column = grainOf(q, k) ? k.slice(0, k.lastIndexOf("_")) : k;
-    return `${human(column)}: ${groupWords(q, k, v)}`;
-  });
+  const narrowed = f.every ? [] : groupsNarrow(q, f.groups ?? [f.group]);
   for (const [id, value] of Object.entries(f.filters)) {
     const filter = Object.hasOwn(d.filters, id) ? d.filters[id] : undefined;
     const values = (Array.isArray(value) ? value : [value]).filter((v) => v !== "" && v !== undefined);
@@ -104,7 +144,8 @@ export function aboutFigure(d: Definition, f: Figure, listed = true): { counted:
   }
   for (const [column, op, value] of [...(q.where ?? []), ...drillsWhere(d, q)])
     narrowed.push(`${human(column)} ${CONDITIONS[op]?.(said(value)) ?? op}`);
-  return { counted, narrowed };
+  // A condition of both the number and its list is said once.
+  return { counted, narrowed: [...new Set(narrowed)] };
 }
 
 const written = (v: number | string) =>

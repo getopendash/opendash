@@ -80,6 +80,10 @@ export type DashboardRequest = { id: string; at?: string; record?: string | numb
       drill: string;
       filters?: Values;
       group?: Record<string, string | number | null>;
+      /** The groups of a total the App added up, in place of one. */
+      groups?: Record<string, string | number | null>[];
+      /** The total of everything its query counts: no group narrows it. */
+      every?: true;
       page?: number;
       /** The measure pressed, how its rows are listed, or what they come to in place of them (bindDrill). */
       measure?: string;
@@ -153,6 +157,8 @@ interface Prepared {
   periods?: Periods;
 }
 
+/** Parameters in a statement OpenDash compiled: a total of many groups binds each (the gateway's own limit is for SQL someone wrote). */
+const COMPILED_PARAMS = 300;
 const BUCKET_MS = BUDGETS.dashboards.resultSeconds * 1000;
 
 /** The start of `now`'s freshness bucket: every request in it binds and keys the same way, here and in the worker. */
@@ -566,6 +572,7 @@ export async function executeDashboardQuery(
     requester: { type: "dashboard", id: job.dashboardId },
     cacheKey: job.cacheKey,
     fullRows: true,
+    maxParams: COMPILED_PARAMS,
     ...(signal ? { signal } : {}),
     // Time spent waiting for one of the source's places, kept beside the stages (it's inside "query").
     waited: (ms) => {

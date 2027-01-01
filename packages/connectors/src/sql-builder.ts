@@ -23,7 +23,7 @@ export interface SqlBuilder {
   /** Where the parameter goes in the SQL, given its 1-based position and its name. */
   param(position: number, name: string, kind: ParamKind): string;
   /** `expr` is one of the values in a list parameter. */
-  inList(expr: string, placeholder: string): string;
+  inList(expr: string, placeholder: string, kind: "strings" | "numbers"): string;
   /** A time as this dialect's parameters read it (ClickHouse's parser doesn't take ISO's T and Z). */
   timeValue(t: Date): string;
 }
