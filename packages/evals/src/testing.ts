@@ -144,6 +144,8 @@ export interface SeededMySql {
   drop: () => Promise<void>;
 }
 
+/** The test server speaks no TLS, and is on this computer: its key for the password is taken as it comes. */
+export const MYSQL_TEST_LOGIN = { allowPublicKeyRetrieval: true } as const;
 const MYSQL_ADMIN = () => process.env.TEST_MYSQL_ADMIN_URL ?? "mysql://root:opendash@127.0.0.1:3307";
 
 /** Whether the opt-in MySQL (`pnpm mysql:up`) is running; MySQL tests skip when it isn't (CI: throws). */
@@ -151,7 +153,7 @@ export async function mysqlAvailable(): Promise<boolean> {
   const admin = MYSQL_ADMIN();
   return serverAvailable("MySQL", admin, async () => {
     try {
-      const conn = await mysql.createConnection({ uri: admin, connectTimeout: 1500 });
+      const conn = await mysql.createConnection({ ...MYSQL_TEST_LOGIN, uri: admin, connectTimeout: 1500 });
       await conn.end();
       return true;
     } catch {
@@ -166,7 +168,7 @@ export async function seededMySql(options: { setup?: string[] } = {}): Promise<S
   const suffix = randomBytes(3).toString("hex");
   const prefix = `t${suffix}_`;
   const reader = { user: `seeded_reader_${suffix}`, password: randomBytes(9).toString("hex") };
-  const conn = await mysql.createConnection({ uri: MYSQL_ADMIN(), multipleStatements: false });
+  const conn = await mysql.createConnection({ ...MYSQL_TEST_LOGIN, uri: MYSQL_ADMIN(), multipleStatements: false });
   await seedSaasMySql(conn, { prefix });
   for (const statement of options.setup ?? []) await conn.query(statement.replaceAll("{prefix}", prefix));
   await grantReaderMySql(conn, { name: reader.user, password: reader.password }, prefix);

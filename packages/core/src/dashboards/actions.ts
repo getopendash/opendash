@@ -49,8 +49,7 @@ export interface PreparedAction {
 }
 
 export type ActionOutcome =
-  | { status: "done" | "failed" | "unknown"; result: string; again: boolean }
-  | { status: "running" };
+  { status: "done" | "failed" | "unknown"; result: string; again: boolean } | { status: "running" };
 
 const stableJson = (v: unknown): string =>
   Array.isArray(v)

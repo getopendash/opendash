@@ -46,6 +46,4 @@ export interface AgentDeps extends GatewayDeps {
  * attempt owns it).
  */
 export type AttemptResult =
-  | { status: "succeeded" | "failed" | "cancelled"; outcome: RunOutcome["kind"] }
-  | { status: "handed_off" }
-  | null;
+  { status: "succeeded" | "failed" | "cancelled"; outcome: RunOutcome["kind"] } | { status: "handed_off" } | null;

@@ -332,9 +332,7 @@ export async function startComposer(
 }
 
 export type ComposerResult =
-  | { status: "working" }
-  | { status: "done"; outcome: ComposerOutcome }
-  | { status: "failed"; message: string };
+  { status: "working" } | { status: "done"; outcome: ComposerOutcome } | { status: "failed"; message: string };
 
 /** Where a Describe it run is, for the person who started it only. */
 export async function composerResult(

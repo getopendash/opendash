@@ -15,9 +15,9 @@
   "dependencies": {
     "@opendash/tokens": "workspace:*",
     "nodemailer": "10.5.0",
-    "resend": "6.38.0"
+    "resend": "6.51.2"
   },
   "devDependencies": {
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }

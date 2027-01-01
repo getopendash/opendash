@@ -111,6 +111,9 @@ export function mysqlSettings(config: PostgresConfig, address: string, password:
     password,
     database: config.database,
     ssl: tls(config),
+    // MySQL 8 takes a password without TLS encrypted with a key it sends first. Someone between the two could send
+    // theirs: accepted only where SSL was turned off for the source, never as a fallback.
+    allowPublicKeyRetrieval: config.sslMode === "disable",
     connectTimeout: options.connectTimeoutMs,
     // Exact values stay strings (decimals, big integers); times come as text and are read as UTC.
     dateStrings: true,

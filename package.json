@@ -42,9 +42,9 @@
     "evals:apps": "pnpm --filter @opendash/web exec playwright test -c evals/apps/playwright.config.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
+    "@biomejs/biome": "2.6.12",
     "@types/node": "24.19.1",
-    "turbo": "2.11.11",
+    "turbo": "2.11.18",
     "typescript": "6.0.3"
   }
 }

@@ -21,13 +21,7 @@ export const READINESS_QUERIES = 10;
 export type ReadinessKey = "coverage" | "metrics" | "profiled" | "queries" | "evals";
 /** `sync`: a sync indexes values and tests every definition again (refreshDefinitionChecks), so it fixes both. */
 export type ReadinessAction =
-  | "verify_dataset"
-  | "verify_metrics"
-  | "verify_queries"
-  | "sync"
-  | "learn"
-  | "add_evals"
-  | "run_evals";
+  "verify_dataset" | "verify_metrics" | "verify_queries" | "sync" | "learn" | "add_evals" | "run_evals";
 
 export interface ReadinessPart {
   key: ReadinessKey;

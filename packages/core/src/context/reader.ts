@@ -98,8 +98,7 @@ process.stdin.on("end", async () => {
 `;
 
 type PdfRead =
-  | { ok: true; text: string; pages: number; numPages: number }
-  | { ok: false; why: "bad" | "slow" | "large" };
+  { ok: true; text: string; pages: number; numPages: number } | { ok: false; why: "bad" | "slow" | "large" };
 
 /** A process's resident memory in MB, or null when it can't be read. */
 async function residentMb(pid: number): Promise<number | null> {

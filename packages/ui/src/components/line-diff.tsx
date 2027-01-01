@@ -3,8 +3,7 @@
  * place, the words that differ, [from, to) in its text), or unchanged lines folded.
  */
 export type LineDiffRow =
-  | { kind: "same" | "added" | "removed"; text: string; mark?: [number, number] }
-  | { kind: "gap"; lines: number };
+  { kind: "same" | "added" | "removed"; text: string; mark?: [number, number] } | { kind: "gap"; lines: number };
 
 const SIGN = { same: " ", added: "+", removed: "−" } as const;
 

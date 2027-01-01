@@ -13,8 +13,7 @@ export interface ClarifyQuestion {
 
 /** How a run asked: several questions, or one, as older runs stored it. */
 export type ClarifyOutcome =
-  | { kind: "clarify"; questions: ClarifyQuestion[] }
-  | { kind: "clarify"; question: string; options: string[] };
+  { kind: "clarify"; questions: ClarifyQuestion[] } | { kind: "clarify"; question: string; options: string[] };
 
 const texts = (v: unknown) => (Array.isArray(v) ? v.filter((o): o is string => typeof o === "string" && o !== "") : []);
 
