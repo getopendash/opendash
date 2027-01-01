@@ -54,7 +54,8 @@ if (values.mysql) {
   const user = values.user as string;
   const password = values.password ?? (local ? "opendash-demo" : undefined);
   if (!password) throw new Error("Pass --password for the read-only user when the server isn't local.");
-  const conn = await mysql.createConnection({ uri: url.toString() });
+  // On this computer nobody is in between to send a key of their own for the password; elsewhere, use TLS.
+  const conn = await mysql.createConnection({ uri: url.toString(), allowPublicKeyRetrieval: local });
   const summary = await seedSaasMySql(conn);
   await grantReaderMySql(conn, { name: user, password });
   await conn.end();

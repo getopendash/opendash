@@ -3,7 +3,7 @@
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { demoRows } from "../src/saas/seed";
-import { mysqlAvailable, type SeededMySql, seededMySql } from "../src/testing";
+import { MYSQL_TEST_LOGIN, mysqlAvailable, type SeededMySql, seededMySql } from "../src/testing";
 
 const up = await mysqlAvailable();
 describe.skipIf(!up)("the demo company in MySQL", () => {
@@ -17,6 +17,7 @@ describe.skipIf(!up)("the demo company in MySQL", () => {
 
   it("has every table with the Postgres seed's rows, readable by the reader and not writable", async () => {
     const conn = await mysql.createConnection({
+      ...MYSQL_TEST_LOGIN,
       host: db.host,
       port: db.port,
       user: db.reader.user,
