@@ -1090,7 +1090,7 @@ describe("the analyst builds dashboards", () => {
               dashboards.saveRenderCheck(tx, actor, made, {
                 revision: check.revision,
                 width,
-                findings: press ? [{ kind: "overlap", message: "Its columns run together." }] : [],
+                findings: press ? [{ kind: "overlap", message: `The columns of ${press[0]} run together.` }] : [],
                 ...(press ? { press } : {}),
                 ...(width === 760 || width === 1000 ? {} : { picture: `/9j/${"A".repeat(400)}` }),
               }),
@@ -1111,6 +1111,7 @@ describe("the analyst builds dashboards", () => {
     const wrong = await ask("this looks bad", { threadId: built.threadId });
     let looked: Promise<boolean> = Promise.resolve(false);
     let lookedAtTab: Promise<boolean> = Promise.resolve(false);
+    let lookedAtBoth: Promise<boolean> = Promise.resolve(false);
     const { model, prompts } = scripted([
       () => {
         looked = browser();
@@ -1119,6 +1120,14 @@ describe("the analyst builds dashboards", () => {
       () => {
         lookedAtTab = browser();
         return step(call("app_check", { dashboard_id: made, press: ["Customers"] }));
+      },
+      // Two screens asked for together: one is looked at after the other, and each is told its own.
+      () => {
+        lookedAtBoth = browser().then(async (first) => (await browser()) && first);
+        return step(
+          call("app_check", { dashboard_id: made, press: ["Support"] }),
+          call("app_check", { dashboard_id: made, press: ["Sales"] }),
+        );
       },
       step(call("dashboard_open", { dashboard_id: made })),
       async (prompt) => step(call("dashboard_save", { dashboard_id: made, base: baseIn(prompt), files: page })),
@@ -1133,10 +1142,14 @@ describe("the analyst builds dashboards", () => {
     // Another screen: its own findings and its own pictures.
     expect(await lookedAtTab).toBe(true);
     expect(lastResult(prompts[2])).toContain('"screen":"Customers"');
-    expect(lastResult(prompts[2])).toContain("Its columns run together.");
+    expect(lastResult(prompts[2])).toContain("The columns of Customers run together.");
     expect(JSON.stringify(prompts[2]?.at(-1)?.content)).toContain('the screen \\"Customers\\" opens');
+    expect(await lookedAtBoth).toBe(true);
+    const both = JSON.stringify(prompts[3]);
+    for (const screen of ["Support", "Sales"])
+      expect(both).toMatch(new RegExp(`"screen":"${screen}"[^}]*The columns of ${screen} run together`));
     // Its React files and their styles are gone, and the page is what it wrote.
-    expect(lastResult(prompts[4])).toContain('"saved":"draft"');
+    expect(lastResult(prompts[5])).toContain('"saved":"draft"');
     const after = await s.tenant((tx) => dashboards.workingCopy(tx, actor, made));
     expect(Object.keys(after?.files ?? {}).sort()).toEqual(["/app.js", "/index.html", "/look.css"]);
   });
