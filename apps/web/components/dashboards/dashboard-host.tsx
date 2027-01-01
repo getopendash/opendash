@@ -2,7 +2,7 @@
 
 import { AlertDialog, Button, toast } from "@heroui/react";
 import { type DashboardPage, isDefinedError } from "@opendash/api/client";
-import { human } from "@opendash/apps/dashboard/figure";
+import { groupsNarrow, human } from "@opendash/apps/dashboard/figure";
 import {
   DASHBOARD_TOOLS,
   type DashboardState,
@@ -662,8 +662,8 @@ export function DashboardHost({
                 threadId: dashboard.mine ? (dashboard.threadId ?? null) : null,
                 text:
                   about === "explain"
-                    ? `Explain ${number} on the ${dashboard.title} dashboard (${rowsWords(rows)}): what it's made of, how it compares with what's usual, and what stands out in its rows.`
-                    : `About the ${about.rows} rows behind ${number}${about.search ? ` with “${about.search}” in them` : ""} on the ${dashboard.title} dashboard (${rowsWords(rows)}): `,
+                    ? `Explain ${number} on the ${dashboard.title} dashboard (${rowsWords(draw.definition as Parameters<typeof rowsWords>[0], rows)}): what it's made of, how it compares with what's usual, and what stands out in its rows.`
+                    : `About the ${about.rows} rows behind ${number}${about.search ? ` with “${about.search}” in them` : ""} on the ${dashboard.title} dashboard (${rowsWords(draw.definition as Parameters<typeof rowsWords>[0], rows)}): `,
               });
             }}
           />
@@ -775,11 +775,15 @@ function ActionDialog({
 }
 
 /** Which rows a sheet holds, in words the analyst can read them again by: its query, its group and its filters. */
-function rowsWords(open: OpenRows): string {
+function rowsWords(definition: Parameters<typeof RowsList>[0]["definition"], open: OpenRows): string {
   // A day without its first second.
   const said = (v: unknown): string =>
     Array.isArray(v) ? v.map(said).join(" or ") : String(v).replace(/T00:00:00(\.0+)?Z$/, "");
-  const group = Object.entries(open.group).map(([k, v]) => `${human(k)} ${v === null ? "empty" : said(v)}`);
+  const q = definition.queries[open.drill];
+  const group =
+    open.groups && q
+      ? groupsNarrow(q, open.groups, 20)
+      : Object.entries(open.group).map(([k, v]) => `${human(k)} ${v === null ? "empty" : said(v)}`);
   const filters = Object.entries(open.filters)
     .filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== "" && v !== undefined))
     .map(([k, v]) => `${k} ${said(v)}`);
@@ -791,5 +795,5 @@ function rowsWords(open: OpenRows): string {
   ]
     .filter(Boolean)
     .join(" ")
-    .slice(0, 400);
+    .slice(0, 1_000);
 }

@@ -281,6 +281,16 @@ describe("a page's queries", () => {
     const [month] = (await ask(maya(), [bar])) as Extract<dashboards.DashboardAnswer, { status: "ok" }>[];
     expect(month?.result.columns.map((c) => c.name)).toEqual(expect.arrayContaining(["id", "name", "country"]));
     expect(month?.result.total).toBe(await accountsBetween("2026-03-01", "2026-04-01", "US"));
+    // A total the page added up: the rows of every month in it, and of none between them.
+    const some = ["2026-03-01", "2026-04-01", "2026-06-01"].map((m) => ({ created_at_month: m }));
+    const total = { id: "d", drill: "q_by_month", filters: { f_country: ["US"] }, groups: some };
+    expect((await ask(maya(), [total]))?.[0]?.status).toBe("queued");
+    await drain();
+    const [months] = (await ask(maya(), [total])) as Extract<dashboards.DashboardAnswer, { status: "ok" }>[];
+    expect(months?.result.total).toBe(
+      (await accountsBetween("2026-03-01", "2026-05-01", "US")) +
+        (await accountsBetween("2026-06-01", "2026-07-01", "US")),
+    );
   });
 
   it("sort and search a number's rows over all of them, in the columns listed alone", async () => {
@@ -1458,6 +1468,13 @@ describe("a dashboard's own datasets (reading anything)", () => {
           filters: {},
         },
         q_names: { source: { connection, dataset: "t_names" }, select: ["id", "name"], filters: {} },
+        q_mix: {
+          source: { connection, dataset: "t_signups" },
+          measures: { signups: ["count"] },
+          by: ["country", "created_at:month"],
+          filters: {},
+        },
+        q_each: { source: { connection, dataset: "t_signups" }, measures: { n: ["count"] }, by: ["id"], filters: {} },
       },
     };
     const id = await s.tenant((tx) => createDashboard(tx, maya(), { title: "Own" }));
@@ -1493,6 +1510,29 @@ describe("a dashboard's own datasets (reading anything)", () => {
       "created_at",
     ]);
     expect(rows?.status === "ok" ? new Set(rows.result.columns[1]?.values) : null).toEqual(new Set(["DE"]));
+
+    // A total of groups that are no whole block (every third of them, and every one of another country) opens as many
+    // rows as they count; so does one of more values than a list may hold, and one of everything.
+    const [mix] = await answered([{ id: "m", query: "q_mix" }]);
+    if (mix?.status !== "ok") throw new Error(JSON.stringify(mix));
+    const [countries, months, signups] = mix.result.columns.map((c) => c.values) as [string[], string[], number[]];
+    const picked = countries.flatMap((c, i) => (c === "GB" || i % 3 === 0 ? [i] : [])).slice(0, 60);
+    const counted = picked.reduce((n, i) => n + (signups[i] as number), 0);
+    const groups = picked.map((i) => ({ country: countries[i] as string, created_at_month: months[i] as string }));
+    const [each] = await answered([{ id: "e", query: "q_each" }]);
+    if (each?.status !== "ok") throw new Error(JSON.stringify(each));
+    const ids = ((each.result.columns[0]?.values ?? []) as number[]).slice(0, 350);
+    expect(ids.length).toBe(350);
+    const opened = await answered([
+      { id: "some", drill: "q_mix", groups, measure: "signups" },
+      { id: "many", drill: "q_each", groups: ids.map((id) => ({ id })), measure: "n" },
+      { id: "all", drill: "q_mix", every: true, measure: "signups" },
+    ]);
+    expect(opened.map((a) => (a.status === "ok" ? a.result.total : a))).toEqual([
+      counted,
+      350,
+      signups.reduce((a, b) => a + b, 0),
+    ]);
 
     // Names are personal data (marked so above): the gateway refuses to return them, from an own dataset as anywhere.
     const [column] = await s.t.owner<{ id: string }[]>`

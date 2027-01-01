@@ -70,6 +70,26 @@ export interface Result {
   cell(row: number, name: string): Cell;
 }
 
+const decimals = (n: number): number => {
+  const [written = "", power = "0"] = String(n).split("e");
+  return Math.max(0, (written.split(".")[1]?.length ?? 0) - Number(power));
+};
+/**
+ * Numbers added up to as many decimals as they have, without a computer's own rest: 100 + 170.04 + 32.46 is 302.5, not
+ * 302.49999999999994.
+ */
+export function total(numbers: number[]): number {
+  const n = numbers.reduce((sum, x) => sum + x, 0);
+  const places = numbers.reduce((most, x) => Math.max(most, decimals(x)), 0);
+  return Number(n.toFixed(Math.min(places, 100)));
+}
+/** The total of several cells: an empty one adds nothing, and there's none when all are empty or one isn't a number. */
+export function addedUp(cells: Cell[]): number | null {
+  const numbers = cells.flatMap((c) => (c.value === null || c.value === undefined ? [] : [Number(c.value)]));
+  if (cells.length && !numbers.length) return null;
+  return numbers.every(Number.isFinite) ? total(numbers) : null;
+}
+
 const emptyCell = (row: number, name: string): Cell => ({
   kind: "cell",
   value: null,

@@ -26,6 +26,7 @@ export const postgresSql: SqlBuilder = {
         : kind === "numbers"
           ? `$${position}::float8[]`
           : `$${position}`,
-  inList: (expr, placeholder) => `${expr} = any(${placeholder})`,
+  // A list of texts compares with text only: an enum or a uuid column is read as text, which a text column already is.
+  inList: (expr, placeholder, kind) => `${kind === "strings" ? `(${expr})::text` : expr} = any(${placeholder})`,
   timeValue: (t) => t.toISOString(),
 };

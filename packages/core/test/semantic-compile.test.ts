@@ -152,7 +152,7 @@ describe("compiling", () => {
     expect(c.sql).toContain("(status = 'active')");
     expect(c.sql).not.toContain("not is_test");
     expect(c.sql).toContain('"plans__name" = $1');
-    expect(c.sql).toContain('"billing_interval" = any($2::text[])');
+    expect(c.sql).toContain('("billing_interval")::text = any($2::text[])');
     expect(c.params).toEqual([
       { name: "f1", value: "Growth" },
       { name: "f2", value: ["month", "year"] },

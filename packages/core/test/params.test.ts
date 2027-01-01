@@ -17,6 +17,11 @@ describe("a parameter problem", () => {
     expect(paramProblem([country], [1, 2, 3], "positional", "?")).toBe(
       "The SQL uses the 3rd ? but only 1 parameter was given.",
     );
+    const many = Array.from({ length: 21 }, (_, i) => ({ name: `p${i}`, value: i }));
+    const used = many.map((_, i) => i + 1);
+    expect(paramProblem(many, used)).toBe("At most 20 parameters per query.");
+    // A statement OpenDash compiled says its own limit.
+    expect(paramProblem(many, used, "positional", "$", 300)).toBeNull();
     expect(paramProblem([{ name: "Bad Name", value: 1 }], [1], "positional", "?")).toMatch(/^the 1st \? \(Bad Name\)/);
   });
 });

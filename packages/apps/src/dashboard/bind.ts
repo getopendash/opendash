@@ -16,8 +16,10 @@ import {
   PAGE_CAP,
   type QuerySpec,
 } from "../protocol";
+import { grainOf, groupsOf } from "./contracts";
 import { type Definition, isPeriod, metricSegmentsOf, type NamedQuery, outputsOf } from "./definition";
 import { measuredOf } from "./figure";
+import { type Group, rowsOf, startOf } from "./groups";
 import { periodRange, previousRange, type Range, yearBeforeRange } from "./periods";
 
 export class BindRefused extends Error {
@@ -394,7 +396,10 @@ function valueCounts(from: string, column: string, where: [string, Op, unknown?]
 /** What's asked of the rows behind a number: whose, and how they're listed. */
 export interface DrillAsk {
   filters?: Record<string, string | string[]>;
-  group?: Record<string, string | number | null>;
+  group?: Group;
+  /** The groups of a total the App added up, in place of one; or all there are, which nothing narrows. */
+  groups?: Group[];
+  every?: true;
   /** Which of the query's measures was pressed: its rows are the ones that make it up, with what it takes from each. */
   measure?: string;
   page?: number;
@@ -410,7 +415,8 @@ export interface DrillAsk {
 /**
  * The rows behind one of a query's numbers: its drill query (a rows query of the same dataset the definition declares)
  * under the number's filters and its own conditions, narrowed to the clicked row's group (the values of the query's own
- * `by` columns; a month's whole month) and, when it says which measure, to the rows that add something to it.
+ * `by` columns; a month's whole month), or to the groups an App added up, and, when it says which measure, to the rows
+ * that add something to it.
  */
 export function bindDrill(d: Definition, queryId: string, ask: DrillAsk, ctx: BindContext): QuerySpec {
   const q = Object.hasOwn(d.queries, queryId) ? d.queries[queryId] : undefined;
@@ -442,30 +448,24 @@ export function bindDrill(d: Definition, queryId: string, ask: DrillAsk, ctx: Bi
   // narrows too (its record is the number's, the definition's check says), never by another query's key.
   const target = declared && rows.record ? recordScope(d, q.drill as string, ask.record) : null;
   const where = [...(spec.where ?? []), ...(target ? [target] : [])];
-  const group = ask.group ?? {};
-  const keys = new Map(
-    (q.by ?? []).map((b) => {
-      const [col, grain] = b.split(":") as [string, string | undefined];
-      return [grain ? `${col}_${grain}` : col, { col, grain }] as const;
-    }),
-  );
-  for (const name of Object.keys(group))
-    if (!keys.has(name)) throw new BindRefused(`${queryId} isn't grouped by ${name}.`);
-  for (const [name, { col, grain }] of keys) {
-    if (!(name in group)) throw new BindRefused(`Say which ${name} the number is for.`);
-    const value = group[name];
-    if (value === null || value === undefined) {
-      where.push([col, "is null"]);
-    } else if (grain) {
-      const start = new Date(
-        typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value,
-      );
-      if (Number.isNaN(start.getTime())) throw new BindRefused(`${name} takes a date.`);
-      where.push([col, ">=", start.toISOString()], [col, "<", nextGrain(start, grain).toISOString()]);
-    } else {
-      where.push([col, "=", value]);
+  const groups = ask.every ? [] : (ask.groups ?? [ask.group ?? {}]);
+  const keys = groupsOf(q);
+  for (const group of groups) {
+    for (const name of Object.keys(group))
+      if (!keys.includes(name)) throw new BindRefused(`${queryId} isn't grouped by ${name}.`);
+    for (const name of keys) {
+      if (!(name in group)) throw new BindRefused(`Say which ${name} the number is for.`);
+      const value = group[name] ?? null;
+      if (value !== null && grainOf(q, name) && Number.isNaN(startOf(value).getTime()))
+        throw new BindRefused(`${name} takes a date.`);
     }
   }
+  const made = ask.every ? { all: [] } : rowsOf(q, groups, (column) => ds?.columns[column]?.kind === "date");
+  if (!made) throw new BindRefused("That's the total of too many separate groups to list their rows at once.");
+  // One group's conditions stand with the query's own; several groups' are one of them, however many they take.
+  const parts = !Array.isArray(made) && "all" in made ? made.all : [made];
+  const among = groups.length > 1 ? parts : [];
+  if (!among.length) where.push(...(parts as [string, Op, unknown?][]));
   const page = ask.page ?? 0;
   if (!Number.isInteger(page) || page < 0 || page * 50 > MAX_OFFSET)
     throw new BindRefused("That page is out of reach.");
@@ -481,6 +481,7 @@ export function bindDrill(d: Definition, queryId: string, ask: DrillAsk, ctx: Bi
   const narrowed: QuerySpec = {
     from: q.source.dataset,
     where,
+    ...(among.length ? { among: { all: among } } : {}),
     ...(segments.length ? { segments } : {}),
     // The columns listed and no other: a search finds nothing the list doesn't show.
     ...(search ? { search, searchIn: select } : {}),
@@ -501,17 +502,6 @@ export function bindDrill(d: Definition, queryId: string, ask: DrillAsk, ctx: Bi
         ? [`${measured.op === "min" ? "" : "-"}${measured.column}`]
         : rows.sort;
   return { ...narrowed, select, ...(sort ? { sort: [...sort] } : {}), page: { size: 50, offset: page * 50 } };
-}
-
-/** The start of the next day, week, month, quarter or year after a group's start (as the warehouse truncates, UTC). */
-function nextGrain(start: Date, grain: string): Date {
-  const t = new Date(start);
-  if (grain === "day") t.setUTCDate(t.getUTCDate() + 1);
-  else if (grain === "week") t.setUTCDate(t.getUTCDate() + 7);
-  else if (grain === "month") t.setUTCMonth(t.getUTCMonth() + 1);
-  else if (grain === "quarter") t.setUTCMonth(t.getUTCMonth() + 3);
-  else t.setUTCFullYear(t.getUTCFullYear() + 1);
-  return t;
 }
 
 /** A named query as the compiler's request, before filters and paging. */

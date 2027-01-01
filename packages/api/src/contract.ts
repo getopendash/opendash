@@ -611,6 +611,10 @@ const Condition = z.union([
   z.tuple([z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/), z.literal("is null")]),
 ]);
 const Conditions = z.array(Condition).max(8);
+/** A number's group: the value of each column its query groups by. */
+const Group = z
+  .record(z.string().max(80), z.union([z.string().max(200), z.number(), z.null()]))
+  .refine((g) => Object.keys(g).length <= 10, "A number's group has at most 10 columns.");
 const AskBase = {
   id: z.string().min(1).max(200),
   at: z.string().max(40).optional(),
@@ -648,22 +652,31 @@ const DashboardRequest = z.union([
     search: z.string().max(120).optional(),
   }),
   z.object({ ...AskBase, totals: QueryId, where: Conditions.optional() }),
-  z.object({
-    ...AskBase,
-    drill: z.string().regex(/^q_[a-z0-9_]{1,40}$/),
-    group: z.record(z.string().max(80), z.union([z.string().max(200), z.number(), z.null()])).optional(),
-    page: z.int().min(0).max(10_000).optional(),
-    /** Which of the query's measures was pressed, how its rows are listed, or what they come to. */
-    measure: z
-      .string()
-      .regex(/^[a-z_][a-z0-9_]{0,62}$/)
-      .optional(),
-    sort: z.string().max(64).optional(),
-    search: z.string().max(100).optional(),
-    total: z.literal(true).optional(),
-    /** A service's number: the read it was made from. */
-    pin: z.uuid().optional(),
-  }),
+  z
+    .object({
+      ...AskBase,
+      drill: z.string().regex(/^q_[a-z0-9_]{1,40}$/),
+      group: Group.optional(),
+      /** A total the App added up: the groups it's made of, in place of one (GROUPS_CAP in @opendash/apps/protocol). */
+      groups: z.array(Group).min(1).max(400).optional(),
+      /** The total of everything its query counts. */
+      every: z.literal(true).optional(),
+      page: z.int().min(0).max(10_000).optional(),
+      /** Which of the query's measures was pressed, how its rows are listed, or what they come to. */
+      measure: z
+        .string()
+        .regex(/^[a-z_][a-z0-9_]{0,62}$/)
+        .optional(),
+      sort: z.string().max(64).optional(),
+      search: z.string().max(100).optional(),
+      total: z.literal(true).optional(),
+      /** A service's number: the read it was made from. */
+      pin: z.uuid().optional(),
+    })
+    .refine(
+      (r) => [r.group, r.groups, r.every].filter((x) => x !== undefined).length < 2,
+      "Say one of group, groups and every.",
+    ),
 ]);
 
 /** A dashboard as its page shows it: its frame's signed link, and for its owner, their draft's. */
