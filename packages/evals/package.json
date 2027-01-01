@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@clickhouse/client": "1.25.0",
-    "mysql2": "3.24.6",
+    "mysql2": "3.25.0",
     "postgres": "3.4.9"
   },
   "devDependencies": {
